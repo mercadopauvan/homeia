@@ -49,7 +49,7 @@ async function bioAtivar() {
       timeout: 60000
     } });
     localStorage.setItem(BIO_KEY, b64(cred.rawId));
-    toast('Biometria ativada neste celular');
+    closeSheet(); toast('Biometria ativada neste celular');
     render();
   } catch (e) { toast('Não foi possível ativar a biometria'); }
 }
@@ -135,12 +135,22 @@ function telaAguardando() {
     <button class="btn full" data-act="recheck">Já fui liberado</button>
     <button class="btn ghost full" data-act="logout">Sair</button></div>`;
 }
+const FP_SVG = '<svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.9 7a8 8 0 0 1 1.1 5v1a6 6 0 0 0 .8 3"/><path d="M8 11a4 4 0 0 1 8 0v1a10 10 0 0 0 2 6"/><path d="M12 11v2a14 14 0 0 0 2.5 8"/><path d="M8 15a18 18 0 0 0 1.8 6"/><path d="M4.9 19a22 22 0 0 1 -.9 -7v-1a8 8 0 0 1 12 -6.95"/></svg>';
 function telaBloqueio() {
   return `<div class="center" style="align-items:center;text-align:center">
-    <img src="icons/icon-192.png" alt="" style="width:96px;height:96px;border-radius:24px">
-    <h1>HomeIA</h1><span class="mut">Olá, ${esc(S.membro?.nome || '')}</span>
-    <button class="btn full" data-act="bio-unlock">Desbloquear (digital ou rosto)</button>
-    <button class="btn ghost full" data-act="logout">Entrar com outra conta</button></div>`;
+    <img src="icons/icon-192.png" alt="HomeIA" style="width:72px;height:72px;border-radius:18px">
+    <h1 style="margin:10px 0 0">HomeIA</h1><span class="mut small">Olá, ${esc(S.membro?.nome || '')}</span>
+    <button data-act="bio-unlock" aria-label="Entrar com biometria" style="width:84px;height:84px;border-radius:50%;border:2px solid #39D353;background:#0F211A;color:#39D353;display:flex;align-items:center;justify-content:center;margin:26px auto 10px;cursor:pointer">${FP_SVG}</button>
+    <div class="b">Toque para entrar</div><div class="mut small">Digital ou rosto</div>
+    <button data-act="logout" style="background:none;border:none;color:#6FB8FF;font-size:14px;margin-top:28px;cursor:pointer">Entrar com e-mail e senha</button></div>`;
+}
+async function oferecerBiometria() {
+  if (localStorage.getItem(BIO_KEY) || localStorage.getItem('homeia_bio_skip') || !(await bioDisponivel())) return;
+  sheet(`<div style="text-align:center"><div style="width:64px;height:64px;border-radius:50%;border:2px solid #39D353;color:#39D353;display:flex;align-items:center;justify-content:center;margin:4px auto 12px">${FP_SVG.replace(/44/g, '34')}</div>
+    <div class="xb" style="font-size:18px">Entrar com a biometria?</div>
+    <div class="mut small" style="margin-top:6px">Da próxima vez, o app abre com sua digital ou rosto, sem digitar senha.</div></div>
+    <button class="btn full" data-act="bio-on" style="margin-top:16px">Ativar biometria</button>
+    <button class="btn ghost full" data-act="bio-skip" style="margin-top:8px">Agora não</button>`);
 }
 
 function telaInicio() {
@@ -174,9 +184,7 @@ function telaInicio() {
       <button class="card" data-act="tab" data-id="estoque" style="text-align:left;color:inherit;margin:0"><div class="mut small">Estoque</div><div class="xb" style="font-size:18px;margin:4px 0">${acabando.length} ${acabando.length === 1 ? 'item' : 'itens'}</div><div class="mut small">para comprar</div></button>
     </div>
     ${semReg ? `<div class="card small mut" style="margin-top:10px">${semReg} tarefa(s) de manutenção ainda sem a data da última vez. Registre em Manutenções para os avisos funcionarem.</div>` : ''}
-    <div class="sec">ESTE CELULAR</div>
-    <div class="card between"><div><div class="b">Desbloqueio por biometria</div><div class="mut small">${bio ? 'Ativado' : 'Desativado'}</div></div>
-      ${bio ? '<button class="btn sm ghost" data-act="bio-off">Desativar</button>' : '<button class="btn sm" data-act="bio-on">Ativar</button>'}</div>
+    ${bio ? '' : '<button class="btn ghost full" data-act="bio-on" style="margin-top:14px">Ativar biometria neste celular</button>'}
     <button class="btn ghost full" data-act="logout" style="margin-top:6px">Sair da conta</button>`;
 }
 
@@ -350,6 +358,7 @@ const actions = {
     const { error } = await sb.auth.signInWithPassword({ email: val('em'), password: document.getElementById('pw').value });
     if (error) return toast(error.message.includes('Email not confirmed') ? 'Acesso ainda não liberado. Avise o Claude.' : 'E-mail ou senha incorretos');
     await boot();
+    if (S.membro) oferecerBiometria();
   },
   async signup() {
     const email = val('em'), password = document.getElementById('pw').value;
@@ -362,6 +371,7 @@ const actions = {
   async recheck() { await boot(); },
   'bio-on': () => bioAtivar(),
   'bio-off': () => { localStorage.removeItem(BIO_KEY); render(); },
+  'bio-skip': () => { localStorage.setItem('homeia_bio_skip', '1'); fecharSheetUsuario(); },
   'bio-unlock': () => bioDesbloquear(),
   fechar: () => fecharSheetUsuario(),
 
