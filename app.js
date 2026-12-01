@@ -298,8 +298,9 @@ function sheet(html) {
   closeSheet();
   const bg = document.createElement('div'); bg.className = 'sheet-bg'; bg.id = 'sheet';
   bg.innerHTML = `<div class="sheet">${html}</div>`;
-  bg.addEventListener('click', (e) => { if (e.target === bg) closeSheet(); });
+  bg.addEventListener('click', (e) => { if (e.target === bg) fecharSheetUsuario(); });
   document.body.appendChild(bg);
+  syncHistory();
 }
 let camStream = null, camTimer = null;
 function closeSheet() { stopCam(); document.getElementById('sheet')?.remove(); }
@@ -362,7 +363,7 @@ const actions = {
   'bio-on': () => bioAtivar(),
   'bio-off': () => { localStorage.removeItem(BIO_KEY); render(); },
   'bio-unlock': () => bioDesbloquear(),
-  fechar: () => closeSheet(),
+  fechar: () => fecharSheetUsuario(),
 
   async usei(el) {
     const s = S.estoque.find((x) => x.id === +el.dataset.id); if (!s || s.qtd <= 0) return toast('Já está zerado');
@@ -559,7 +560,28 @@ function render() {
   $view.innerHTML = body;
   document.querySelector('nav.tabs')?.remove();
   document.getElementById('app').insertAdjacentHTML('beforeend', navHtml());
+  syncHistory();
 }
+
+/* ---------- botão voltar do celular: sempre volta um nível, até a tela Início ---------- */
+let guarded = false;
+function naRaiz() { return S.tab === 'inicio' && !document.getElementById('sheet'); }
+function syncHistory() {
+  if (!S.membro || !S.unlocked) return;
+  if (!naRaiz() && !guarded) { history.pushState({ homeia: 1 }, ''); guarded = true; }
+}
+function fecharSheetUsuario() {
+  closeSheet();
+  if (naRaiz() && guarded) { history.back(); }
+}
+window.addEventListener('popstate', async () => {
+  guarded = false;
+  if (document.getElementById('sheet')) { closeSheet(); }
+  else if (S.tab === 'estoque' && S.estoqueView !== 'lista') { S.estoqueView = 'lista'; }
+  else if (S.tab === 'manut' && S.manutSel) { S.manutSel = null; }
+  else if (S.tab !== 'inicio') { S.tab = 'inicio'; render(); await loadTab(); }
+  render(); window.scrollTo(0, 0);
+});
 
 let rtTimer = null;
 function realtime() {
