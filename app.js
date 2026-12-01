@@ -49,9 +49,9 @@ async function bioAtivar() {
       timeout: 60000
     } });
     localStorage.setItem(BIO_KEY, b64(cred.rawId));
-    toast('Digital ativada neste celular');
+    toast('Biometria ativada neste celular');
     render();
-  } catch (e) { toast('Não foi possível ativar a digital'); }
+  } catch (e) { toast('Não foi possível ativar a biometria'); }
 }
 async function bioDesbloquear() {
   try {
@@ -139,7 +139,7 @@ function telaBloqueio() {
   return `<div class="center" style="align-items:center;text-align:center">
     <img src="icons/icon-192.png" alt="" style="width:96px;height:96px;border-radius:24px">
     <h1>HomeIA</h1><span class="mut">Olá, ${esc(S.membro?.nome || '')}</span>
-    <button class="btn full" data-act="bio-unlock">Desbloquear com a digital</button>
+    <button class="btn full" data-act="bio-unlock">Desbloquear (digital ou rosto)</button>
     <button class="btn ghost full" data-act="logout">Entrar com outra conta</button></div>`;
 }
 
@@ -175,7 +175,7 @@ function telaInicio() {
     </div>
     ${semReg ? `<div class="card small mut" style="margin-top:10px">${semReg} tarefa(s) de manutenção ainda sem a data da última vez. Registre em Manutenções para os avisos funcionarem.</div>` : ''}
     <div class="sec">ESTE CELULAR</div>
-    <div class="card between"><div><div class="b">Desbloqueio pela digital</div><div class="mut small">${bio ? 'Ativado' : 'Desativado'}</div></div>
+    <div class="card between"><div><div class="b">Desbloqueio por biometria</div><div class="mut small">${bio ? 'Ativado' : 'Desativado'}</div></div>
       ${bio ? '<button class="btn sm ghost" data-act="bio-off">Desativar</button>' : '<button class="btn sm" data-act="bio-on">Ativar</button>'}</div>
     <button class="btn ghost full" data-act="logout" style="margin-top:6px">Sair da conta</button>`;
 }
