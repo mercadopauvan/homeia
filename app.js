@@ -341,9 +341,12 @@ async function posLeitura(ean, itemId) {
   const controlado = !!item;
   sheet(`<div class="mut small">Código lido: ${esc(ean)}</div>
     ${controlado ? `<div class="xb" style="font-size:20px;margin:6px 0">${esc(item.nome)}</div><div class="small" style="color:#7CE85A">Controlado no estoque da casa</div>`
-      : `<label class="lb" for="nomeProd">Nome do produto</label><input class="in" id="nomeProd" placeholder="Ex.: Carne moída">
-         <label class="row small" style="margin-top:10px"><input type="checkbox" id="ctrl"> Controlar no estoque da casa</label>
-         <div id="capBox" style="display:none"><label class="lb" for="cap">Quantidade de "100%" (cheio)</label><input class="in" id="cap" inputmode="decimal" value="2"></div>`}
+      : `<div class="small mut" style="margin:6px 0 10px">Produto fora do estoque da casa. Vai só para as baixas de consumo próprio.</div>
+         <label class="between" style="padding:12px 14px;border:1px solid #1E3A2E;border-radius:12px;cursor:pointer">
+           <span><span class="b">Controlar no estoque da casa</span><br><span class="small mut">Ligue só se quiser acompanhar este item</span></span>
+           <input type="checkbox" id="ctrl" style="width:44px;height:24px;accent-color:#39D353"></label>
+         <div id="capBox" style="display:none"><label class="lb" for="nomeProd">Nome do produto</label><input class="in" id="nomeProd" placeholder="Ex.: Amaciante">
+         <label class="lb" for="cap">Quantidade de "100%" (cheio)</label><input class="in" id="cap" inputmode="decimal" value="2"></div>`}
     <label class="lb" for="qtdIn">Quantos você está pegando?</label>
     <input class="in" id="qtdIn" inputmode="decimal" value="1">
     <button class="btn full" data-act="confirma-leitura" data-ean="${esc(ean)}" data-id="${item?.id || ''}" style="margin-top:14px;height:52px">Confirmar</button>
@@ -389,14 +392,15 @@ const actions = {
     const ean = el.dataset.ean; let item = el.dataset.id ? S.estoque.find((s) => s.id === +el.dataset.id) : null;
     try {
       if (!item) {
-        const nome = val('nomeProd'); if (!nome) return toast('Informe o nome do produto');
         if (document.getElementById('ctrl')?.checked) {
+          const nome = val('nomeProd'); if (!nome) return toast('Informe o nome do produto');
           const cap = Number(String(val('cap')).replace(',', '.')) || 1;
           const { data, error } = await sb.from('itens_estoque').insert({ nome, ean, qtd: 0, capacidade: cap }).select().single();
           if (error) throw error; item = data;
         } else {
+          const nome = 'Código ' + ean;
           const { error } = await sb.from('movimentos_estoque').insert({ produto: nome, ean, qtd: q, tipo: 'entrada', baixa_consumo: true });
-          if (error) throw error; closeSheet(); return toast(q + ' × ' + nome + ' registrado para baixa');
+          if (error) throw error; fecharSheetUsuario(); return toast(q + ' un. registrada nas baixas');
         }
       }
       const nova = Number(item.qtd) + q;
