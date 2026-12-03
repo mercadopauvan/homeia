@@ -1,4 +1,4 @@
-const CACHE = 'homeia-v5';
+const CACHE = 'homeia-v6';
 const SHELL = ['./', './index.html', './app.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {

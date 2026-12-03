@@ -22,10 +22,11 @@ function fmtDate(s) { if (!s) return ''; const d = new Date(String(s).length <= 
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 function toast(msg) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2600); }
 function fail(e) { console.error(e); toast('Erro: ' + (e?.message || e)); }
-function pctColor(p) { return p < 25 ? '#FF7A59' : p <= 50 ? '#FFB357' : '#39D353'; }
+function pctColor(p) { return p < 25 ? 'var(--bad)' : p <= 50 ? 'var(--warn)' : 'var(--g)'; }
 const ICON = {
   inicio: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',
   estoque: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 7v10l9 4 9-4V7"/><path d="M12 11v10"/></svg>',
+  pasta: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h4l3 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/></svg>',
   manut: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></svg>',
   contas: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h4"/></svg>',
   scan: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 7V4h3M21 7V4h-3M3 17v3h3M21 17v3h-3M7 8v8M10 8v8M13 8v8M17 8v8"/></svg>'
@@ -92,17 +93,18 @@ async function loadTab() {
     if (S.tab === 'estoque') await loadEstoque();
     if (S.tab === 'contas') await loadContas();
     if (S.tab === 'manut') await loadManut();
+    if (S.tab === 'pasta') await loadPasta();
   } catch (e) { fail(e); }
 }
 
 /* ---------- cálculo de manutenção ---------- */
 function tarefaInfo(t) {
-  if (!t.ultima_em) return { pct: 0, color: '#3B5C4C', status: 'Sem registro ainda', late: false, soon: false, resta: null };
+  if (!t.ultima_em) return { pct: 0, color: 'var(--batline)', status: 'Sem registro ainda', late: false, soon: false, resta: null };
   const passou = daysBetween(new Date(t.ultima_em + 'T00:00:00'), today());
   const resta = t.cada_dias - passou;
   const pct = Math.max(0, Math.min(100, Math.round((resta / t.cada_dias) * 100)));
   const late = resta < 0, soon = !late && resta <= Math.max(3, Math.round(t.cada_dias * 0.15));
-  return { pct: late ? 100 : pct, color: late ? '#FF7A59' : soon ? '#FFB357' : '#39D353', late, soon, resta,
+  return { pct: late ? 100 : pct, color: late ? 'var(--bad)' : soon ? 'var(--warn)' : 'var(--g)', late, soon, resta,
     status: late ? 'Atrasada ' + -resta + ' dia(s)' : resta === 0 ? 'Vence hoje' : 'Faltam ' + resta + ' dias' };
 }
 function lancInfo(l) {
@@ -115,7 +117,7 @@ function lancInfo(l) {
 /* ---------- telas ---------- */
 function navHtml() {
   const t = (id, label, ic) => `<button data-act="tab" data-id="${id}" class="${S.tab === id ? 'on' : ''}">${ICON[ic]}${label}</button>`;
-  return `<nav class="tabs">${t('inicio', 'Início', 'inicio')}${t('estoque', 'Estoque', 'estoque')}${t('manut', 'Manutenções', 'manut')}${t('contas', 'Contas', 'contas')}</nav>`;
+  return `<nav class="tabs">${t('inicio', 'Início', 'inicio')}${t('estoque', 'Estoque', 'estoque')}${t('manut', 'Manutenção', 'manut')}${t('contas', 'Contas', 'contas')}${t('pasta', 'Pasta', 'pasta')}</nav>`;
 }
 
 function telaLogin(msg) {
@@ -140,13 +142,13 @@ function telaBloqueio() {
   return `<div class="center" style="align-items:center;text-align:center">
     <img src="icons/icon-192.png" alt="HomeIA" style="width:72px;height:72px;border-radius:18px">
     <h1 style="margin:10px 0 0">HomeIA</h1><span class="mut small">Olá, ${esc(S.membro?.nome || '')}</span>
-    <button data-act="bio-unlock" aria-label="Entrar com biometria" style="width:84px;height:84px;border-radius:50%;border:2px solid #39D353;background:#0F211A;color:#39D353;display:flex;align-items:center;justify-content:center;margin:26px auto 10px;cursor:pointer">${FP_SVG}</button>
+    <button data-act="bio-unlock" aria-label="Entrar com biometria" style="width:84px;height:84px;border-radius:50%;border:2px solid var(--g);background:var(--card);color:var(--g);display:flex;align-items:center;justify-content:center;margin:26px auto 10px;cursor:pointer">${FP_SVG}</button>
     <div class="b">Toque para entrar</div><div class="mut small">Digital ou rosto</div>
-    <button data-act="logout" style="background:none;border:none;color:#6FB8FF;font-size:14px;margin-top:28px;cursor:pointer">Entrar com e-mail e senha</button></div>`;
+    <button data-act="logout" style="background:none;border:none;color:var(--blue);font-size:14px;margin-top:28px;cursor:pointer">Entrar com e-mail e senha</button></div>`;
 }
 async function oferecerBiometria() {
   if (localStorage.getItem(BIO_KEY) || localStorage.getItem('homeia_bio_skip') || !(await bioDisponivel())) return;
-  sheet(`<div style="text-align:center"><div style="width:64px;height:64px;border-radius:50%;border:2px solid #39D353;color:#39D353;display:flex;align-items:center;justify-content:center;margin:4px auto 12px">${FP_SVG.replace(/44/g, '34')}</div>
+  sheet(`<div style="text-align:center"><div style="width:64px;height:64px;border-radius:50%;border:2px solid var(--g);color:var(--g);display:flex;align-items:center;justify-content:center;margin:4px auto 12px">${FP_SVG.replace(/44/g, '34')}</div>
     <div class="xb" style="font-size:18px">Entrar com a biometria?</div>
     <div class="mut small" style="margin-top:6px">Da próxima vez, o app abre com sua digital ou rosto, sem digitar senha.</div></div>
     <button class="btn full" data-act="bio-on" style="margin-top:16px">Ativar biometria</button>
@@ -175,8 +177,8 @@ function telaInicio() {
     <div class="sec">CASA AGORA</div>
     <div class="card mut small">Portão, ar, luzes e alarme aparecem aqui quando o notebook da automação estiver em casa.</div>
     <div class="sec">ATENÇÃO</div>
-    ${att.length ? att.map((a) => `<button class="card between" data-act="tab" data-id="${a.tab}" style="width:100%;text-align:left;color:inherit;${a.warn ? 'background:#2A1C0C;border-color:#5A3A14' : ''}">
-        <div><div class="b">${esc(a.txt)}</div><div class="small ${a.warn ? '' : 'mut'}" style="${a.warn ? 'color:#FFB357' : ''}">${esc(a.sub)}</div></div><span class="mut">›</span></button>`).join('')
+    ${att.length ? att.map((a) => `<button class="card between" data-act="tab" data-id="${a.tab}" style="width:100%;text-align:left;color:inherit;${a.warn ? 'background:var(--warnbg);border-color:var(--warnline)' : ''}">
+        <div><div class="b">${esc(a.txt)}</div><div class="small ${a.warn ? '' : 'mut'}" style="${a.warn ? 'color:var(--warn)' : ''}">${esc(a.sub)}</div></div><span class="mut">›</span></button>`).join('')
       : '<div class="card mut small">Nada pendente agora. Tudo em dia.</div>'}
     <div class="sec">RESUMO</div>
     <div class="grid2">
@@ -184,6 +186,8 @@ function telaInicio() {
       <button class="card" data-act="tab" data-id="estoque" style="text-align:left;color:inherit;margin:0"><div class="mut small">Estoque</div><div class="xb" style="font-size:18px;margin:4px 0">${acabando.length} ${acabando.length === 1 ? 'item' : 'itens'}</div><div class="mut small">para comprar</div></button>
     </div>
     ${semReg ? `<div class="card small mut" style="margin-top:10px">${semReg} tarefa(s) de manutenção ainda sem a data da última vez. Registre em Manutenções para os avisos funcionarem.</div>` : ''}
+    <div class="sec">APARÊNCIA NESTE CELULAR</div>
+    <div class="seg" style="grid-template-columns:1fr 1fr;margin-top:0"><button data-act="tema" data-id="dark" class="${document.documentElement.dataset.theme === 'light' ? '' : 'on'}">Escura</button><button data-act="tema" data-id="light" class="${document.documentElement.dataset.theme === 'light' ? 'on' : ''}">Clara</button></div>
     ${bio ? '' : '<button class="btn ghost full" data-act="bio-on" style="margin-top:14px">Ativar biometria neste celular</button>'}
     <button class="btn ghost full" data-act="logout" style="margin-top:6px">Sair da conta</button>`;
 }
@@ -214,7 +218,7 @@ function telaBaixas() {
     <p class="mut small">Tudo que foi bipado. Entra junto com as baixas do APPS PAUVAN na hora de lançar no Plenus.</p>
     ${baixasCache.length ? baixasCache.map((b) => `<div class="card between"><div><div class="b">${esc(b.produto)}</div>
       <div class="mut small">${fmtDate(b.criado_em)} · ${esc(b.quem)} · ${b.item_id ? 'estoque da casa' : 'sem controle'}</div></div>
-      <div style="text-align:right"><div class="xb">${Number(b.qtd)}</div><div class="small" style="color:${b.lancado_plenus_em ? '#7CE85A' : '#FFB357'}">${b.lancado_plenus_em ? 'lançado' : 'pendente'}</div></div></div>`).join('')
+      <div style="text-align:right"><div class="xb">${Number(b.qtd)}</div><div class="small" style="color:${b.lancado_plenus_em ? 'var(--g2)' : 'var(--warn)'}">${b.lancado_plenus_em ? 'lançado' : 'pendente'}</div></div></div>`).join('')
       : '<div class="card mut">Nenhuma baixa ainda.</div>'}`;
 }
 
@@ -234,21 +238,21 @@ function telaContas() {
     const abertas = m.lanc.filter((l) => !l.pago).sort((a, b) => (a.contas?.dia_vencimento || 0) - (b.contas?.dia_vencimento || 0));
     const pagas = m.lanc.filter((l) => l.pago);
     html += `<div class="hero"><div class="grid2" style="grid-template-columns:repeat(3,1fr)">
-        <div><div class="mut small">Entradas</div><div class="xb" style="color:#7CE85A">${brl(totE)}</div></div>
+        <div><div class="mut small">Entradas</div><div class="xb" style="color:var(--g2)">${brl(totE)}</div></div>
         <div><div class="mut small">Saídas</div><div class="xb">${brl(totS)}</div></div>
-        <div><div class="mut small">Saldo</div><div class="xb" style="color:#6FB8FF">${brl(totE - totS)}</div></div></div>
+        <div><div class="mut small">Saldo</div><div class="xb" style="color:var(--blue)">${brl(totE - totS)}</div></div></div>
       <div class="between small mut" style="margin:12px 0 6px"><span>Pago ${brl(totP)}</span><span>Falta ${brl(totS - totP)}</span></div>
-      <div class="bar"><div style="width:${totS ? Math.round(totP / totS * 100) : 0}%;background:#39D353"></div></div></div>
+      <div class="bar"><div style="width:${totS ? Math.round(totP / totS * 100) : 0}%;background:var(--g)"></div></div></div>
       <div class="sec">A PAGAR</div>
       ${abertas.map((l) => { const i = lancInfo(l); return `<div class="card row">
-        <div class="tag" style="background:${i.urg ? '#3A2410' : '#142C22'};color:${i.urg ? '#FFB357' : '#A9C2B5'}"><span>DIA</span><span>${i.dia}</span></div>
-        <div style="flex:1;min-width:0"><div class="b">${esc(l.contas?.nome)}</div><div class="small" style="color:${i.urg ? '#FFB357' : '#7E978A'}">${i.diff < 0 ? 'Venceu há ' + -i.diff + ' dia(s)' : i.diff <= 3 ? 'Vence em ' + i.diff + ' dia(s)' : 'Vence dia ' + i.dia}</div></div>
+        <div class="tag" style="background:${i.urg ? 'var(--warnbg)' : 'var(--tagbg)'};color:${i.urg ? 'var(--warn)' : 'var(--mut)'}"><span>DIA</span><span>${i.dia}</span></div>
+        <div style="flex:1;min-width:0"><div class="b">${esc(l.contas?.nome)}</div><div class="small" style="color:${i.urg ? 'var(--warn)' : 'var(--mut2)'}">${i.diff < 0 ? 'Venceu há ' + -i.diff + ' dia(s)' : i.diff <= 3 ? 'Vence em ' + i.diff + ' dia(s)' : 'Vence dia ' + i.dia}</div></div>
         <div style="text-align:right"><div class="b">${brl(l.valor)}</div><button class="btn sm" data-act="paguei" data-id="${l.id}" style="margin-top:6px">Paguei</button></div></div>`; }).join('') || '<div class="card mut small">Tudo pago neste mês.</div>'}
       ${pagas.length ? '<div class="sec">PAGAS</div>' + pagas.map((l) => `<div class="card between" style="background:none;border-style:dashed">
         <div><div class="b mut">${esc(l.contas?.nome)}</div><div class="small mut2">Pago em ${fmtDate(l.pago_em)} · ${esc(l.quem)}</div></div>
         <div class="row"><span class="mut b">${brl(l.valor_pago ?? l.valor)}</span><button class="btn sm ghost" data-act="desfazer" data-id="${l.id}">Desfazer</button></div></div>`).join('') : ''}
       <div class="sec">ENTRADAS DO MÊS</div>
-      ${m.entradas.map((e) => `<div class="between" style="padding:9px 2px;border-bottom:1px solid #16302A"><span>${esc(e.nome)}</span><span class="b" style="color:#7CE85A">${brl(e.valor)}</span></div>`).join('') || '<div class="mut small">Nenhuma entrada lançada.</div>'}
+      ${m.entradas.map((e) => `<div class="between" style="padding:9px 2px;border-bottom:1px solid var(--line)"><span>${esc(e.nome)}</span><span class="b" style="color:var(--g2)">${brl(e.valor)}</span></div>`).join('') || '<div class="mut small">Nenhuma entrada lançada.</div>'}
       <div class="grid2" style="margin-top:14px"><button class="btn ghost" data-act="nova-conta">+ Conta</button><button class="btn ghost" data-act="nova-entrada">+ Entrada</button></div>`;
   } else if (S.contasTab === 'cartoes') {
     html += m.cartoes.map((k) => {
@@ -262,7 +266,7 @@ function telaContas() {
     }).join('') + '<button class="btn ghost full" data-act="nova-compra">+ Lançar compra no cartão</button>';
   } else {
     html += m.parcelados.map((d) => `<div class="card"><div class="between"><span class="b">${esc(d.nome)}</span><span class="mut small">${d.pagas} de ${d.total_parcelas} pagas</span></div>
-      <div class="bar" style="margin:10px 0"><div style="width:${Math.round(d.pagas / d.total_parcelas * 100)}%;background:#6FB8FF"></div></div>
+      <div class="bar" style="margin:10px 0"><div style="width:${Math.round(d.pagas / d.total_parcelas * 100)}%;background:var(--blue)"></div></div>
       <div class="between small mut"><span>Parcela ${brl(d.valor_parcela)}</span><span>Falta ${brl((d.total_parcelas - d.pagas) * d.valor_parcela)}</span></div>
       <button class="btn full" data-act="parc-pagar" data-id="${d.id}" style="margin-top:10px" ${d.pagas >= d.total_parcelas ? 'disabled' : ''}>Paguei a parcela</button></div>`).join('')
       || '<div class="card mut small">Nenhum parcelamento ou dívida cadastrada.</div>';
@@ -281,7 +285,7 @@ function telaManut() {
       <button class="between" data-act="manut-open" data-id="${a.id}" style="width:100%;background:none;border:none;color:inherit;padding:0;text-align:left">
         <div><div class="b" style="font-size:16px">${esc(a.nome)}</div><div class="small mut2">${esc(a.info || '')}</div></div><span class="mut">›</span></button>
       ${a.tarefas_manutencao.sort((x, y) => x.tecnica - y.tecnica).map((t) => { const i = tarefaInfo(t); return `<div style="margin-top:12px">
-        <div class="between small"><span class="b">${esc(t.nome)}</span><span class="b" style="color:${t.ultima_em ? i.color : '#7E978A'}">${i.status}</span></div>
+        <div class="between small"><span class="b">${esc(t.nome)}</span><span class="b" style="color:${t.ultima_em ? i.color : 'var(--mut2)'}">${i.status}</span></div>
         <div class="row" style="margin-top:6px"><div class="bar" style="height:10px"><div style="width:${i.pct}%;background:${i.color}"></div></div>
         <button class="btn sm ${t.tecnica ? 'blue' : ''}" data-act="${t.tecnica ? 'tecnica' : 'limpei'}" data-id="${t.id}" data-ap="${a.id}">${t.tecnica ? 'Feita' : 'Limpei'}</button></div></div>`; }).join('')}
     </div>`).join('') || '<div class="card mut small">Nada cadastrado aqui ainda.</div>'}
@@ -297,7 +301,7 @@ function telaManutDetalhe() {
       ${a.tarefas_manutencao.map((t) => `<div class="between" style="margin-top:8px"><span>${esc(t.nome)}</span><span class="b">a cada ${t.cada_dias} dias</span></div>
         <div class="small mut2">Última vez: ${t.ultima_em ? fmtDate(t.ultima_em) : 'sem registro'} <button class="btn sm ghost" data-act="data-ultima" data-id="${t.id}" style="height:28px;font-size:11px;margin-left:6px">Informar data</button></div>`).join('')}</div>
     <div class="sec">HISTÓRICO</div>
-    ${histCache.map((h) => `<div class="between" style="padding:10px 0;border-bottom:1px solid #16302A"><div><div class="b">${esc(h.oque)}</div><div class="small mut2">${esc(h.quem)}${h.origem === 'claude' ? ' (Claude)' : ''}</div></div>
+    ${histCache.map((h) => `<div class="between" style="padding:10px 0;border-bottom:1px solid var(--line)"><div><div class="b">${esc(h.oque)}</div><div class="small mut2">${esc(h.quem)}${h.origem === 'claude' ? ' (Claude)' : ''}</div></div>
       <div style="text-align:right"><div class="b small">${fmtDate(h.feito_em)}</div><div class="small mut">${h.valor != null ? brl(h.valor) : ''}</div></div></div>`).join('') || '<div class="mut small">Sem histórico ainda.</div>'}`;
 }
 
@@ -340,11 +344,11 @@ async function posLeitura(ean, itemId) {
   }
   const controlado = !!item;
   sheet(`<div class="mut small">Código lido: ${esc(ean)}</div>
-    ${controlado ? `<div class="xb" style="font-size:20px;margin:6px 0">${esc(item.nome)}</div><div class="small" style="color:#7CE85A">Controlado no estoque da casa</div>`
+    ${controlado ? `<div class="xb" style="font-size:20px;margin:6px 0">${esc(item.nome)}</div><div class="small" style="color:var(--g2)">Controlado no estoque da casa</div>`
       : `<div class="small mut" style="margin:6px 0 10px">Produto fora do estoque da casa. Vai só para as baixas de consumo próprio.</div>
-         <label class="between" style="padding:12px 14px;border:1px solid #1E3A2E;border-radius:12px;cursor:pointer">
+         <label class="between" style="padding:12px 14px;border:1px solid var(--line);border-radius:12px;cursor:pointer">
            <span><span class="b">Controlar no estoque da casa</span><br><span class="small mut">Ligue só se quiser acompanhar este item</span></span>
-           <input type="checkbox" id="ctrl" style="width:44px;height:24px;accent-color:#39D353"></label>
+           <input type="checkbox" id="ctrl" style="width:44px;height:24px;accent-color:var(--g)"></label>
          <div id="capBox" style="display:none"><label class="lb" for="nomeProd">Nome do produto</label><input class="in" id="nomeProd" placeholder="Ex.: Amaciante">
          <label class="lb" for="cap">Quantidade de "100%" (cheio)</label><input class="in" id="cap" inputmode="decimal" value="2"></div>`}
     <label class="lb" for="qtdIn">Quantos você está pegando?</label>
@@ -356,7 +360,7 @@ async function posLeitura(ean, itemId) {
 
 /* ---------- ações ---------- */
 const actions = {
-  async tab(el) { S.tab = el.dataset.id; S.manutSel = null; S.estoqueView = 'lista'; render(); await loadTab(); render(); window.scrollTo(0, 0); },
+  async tab(el) { if (el.dataset.id === 'pasta' && S.tab !== 'pasta' && !(await entrarPasta())) return; S.tab = el.dataset.id; S.manutSel = null; S.pastaSel = null; S.estoqueView = 'lista'; render(); await loadTab(); render(); window.scrollTo(0, 0); },
   async login() {
     const { error } = await sb.auth.signInWithPassword({ email: val('em'), password: document.getElementById('pw').value });
     if (error) return toast(error.message.includes('Email not confirmed') ? 'Acesso ainda não liberado. Avise o Claude.' : 'E-mail ou senha incorretos');
@@ -557,6 +561,243 @@ const actions = {
   }
 };
 
+/* ---------- PASTA DA FAMÍLIA (saúde e documentos) ---------- */
+const TIPOS = {
+  saude: [
+    ['Consulta', 'ti-stethoscope', 1], ['Receita', 'ti-prescription', 2], ['Pedido de exame', 'ti-clipboard-list', 1],
+    ['Resultado de exame', 'ti-microscope', 3], ['Vacina', 'ti-vaccine', 3], ['Laudo / atestado', 'ti-report-medical', 5], ['Outro', 'ti-file', 4]
+  ],
+  documento: [
+    ['RG', 'ti-id', 4], ['CPF', 'ti-id-badge-2', 4], ['Certidão de nascimento', 'ti-file-certificate', 4], ['Certidão de casamento', 'ti-file-certificate', 4],
+    ['CNH', 'ti-car', 4], ['Cartão SUS', 'ti-heart-handshake', 3], ['Convênio / plano de saúde', 'ti-heart-handshake', 3], ['Título de eleitor', 'ti-checkbox', 4], ['Outro', 'ti-file', 4]
+  ]
+};
+function tipoInfo(area, tipo) { return TIPOS[area].find((t) => t[0] === tipo) || TIPOS[area][TIPOS[area].length - 1]; }
+const PASTA_TEMPO = 5 * 60 * 1000;
+S.pasta = { pessoas: [], regs: [] }; S.pastaPessoa = 'todos'; S.pastaArea = 'saude'; S.pastaBusca = ''; S.pastaSel = null; S.pastaOk = 0;
+let anexosCache = [], urlsCache = {};
+
+async function bioVerificar() {
+  const id = localStorage.getItem(BIO_KEY); if (!id) return true;
+  try {
+    await navigator.credentials.get({ publicKey: { challenge: crypto.getRandomValues(new Uint8Array(32)),
+      allowCredentials: [{ type: 'public-key', id: unb64(id) }], userVerification: 'required', timeout: 60000 } });
+    return true;
+  } catch { return false; }
+}
+async function loadPasta() {
+  const [p, r] = await Promise.all([
+    sb.from('pessoas').select('*').eq('ativo', true).order('ordem'),
+    sb.from('pasta_registros').select('*, pasta_anexos(count)').order('data', { ascending: false, nullsFirst: false }).order('id', { ascending: false })
+  ]);
+  if (p.error) throw p.error; if (r.error) throw r.error;
+  S.pasta = { pessoas: p.data, regs: r.data };
+}
+function nomePessoa(id) { return S.pasta.pessoas.find((p) => p.id === id)?.nome || ''; }
+function pastaFiltrados() {
+  const q = S.pastaBusca.trim().toLowerCase();
+  return S.pasta.regs.filter((r) => {
+    if (S.pastaPessoa !== 'todos' && r.pessoa_id !== S.pastaPessoa) return false;
+    if (!q && r.area !== S.pastaArea) return false;
+    if (!q) return true;
+    return [r.tipo, r.titulo, r.profissional, r.obs, nomePessoa(r.pessoa_id)].some((x) => (x || '').toLowerCase().includes(q));
+  });
+}
+function cardRegistro(r) {
+  const [, ic, cor] = tipoInfo(r.area, r.tipo);
+  const n = r.pasta_anexos?.[0]?.count || 0;
+  const sub = [r.data ? fmtDate(r.data) : '', S.pastaPessoa === 'todos' || S.pastaBusca ? nomePessoa(r.pessoa_id) : '', r.profissional || '', n ? n + (n === 1 ? ' anexo' : ' anexos') : 'sem anexo'].filter(Boolean).join(' · ');
+  return `<button class="card row" data-act="pasta-open" data-id="${r.id}" style="width:100%;text-align:left;color:inherit">
+    <div class="pi" style="background:var(--i${cor}bg);color:var(--i${cor})"><i class="ti ${ic}" aria-hidden="true"></i></div>
+    <div style="flex:1;min-width:0"><div class="b">${esc(r.tipo)}${r.titulo ? ' · ' + esc(r.titulo) : ''}</div><div class="small mut2">${esc(sub)}</div></div>
+    <span class="mut">›</span></button>`;
+}
+function pastaListaHtml() {
+  const regs = pastaFiltrados();
+  if (!regs.length) return `<div class="card mut small">${S.pastaBusca ? 'Nada encontrado para essa busca.' : S.pastaArea === 'saude' ? 'Nenhum registro de saúde ainda. Toque em + para adicionar uma consulta, receita ou exame.' : 'Nenhum documento ainda. Toque em + para guardar RG, CPF, certidão…'}</div>`;
+  if (S.pastaArea === 'documento' && !S.pastaBusca) return regs.map(cardRegistro).join('');
+  let html = '', mes = '';
+  for (const r of regs) {
+    const m = r.data ? MESES[new Date(r.data + 'T12:00:00').getMonth()].toUpperCase() + ' ' + r.data.slice(0, 4) : 'SEM DATA';
+    if (m !== mes) { html += `<div class="sec">${m}</div>`; mes = m; }
+    html += cardRegistro(r);
+  }
+  return html;
+}
+function telaPasta() {
+  if (S.pastaSel) return telaPastaDetalhe();
+  const chip = (id, nome) => `<button class="chip ${S.pastaPessoa === id ? 'on' : ''}" data-act="pasta-pessoa" data-id="${id}">${esc(nome)}</button>`;
+  const seg = (id, l) => `<button data-act="pasta-area" data-id="${id}" class="${S.pastaArea === id ? 'on' : ''}">${l}</button>`;
+  return `<div class="between"><div><div class="brand">HOMEIA</div><h1>Pasta da família</h1></div>
+      <button class="btn" data-act="pasta-novo" aria-label="Novo registro" style="width:44px;padding:0;font-size:22px"><i class="ti ti-plus" aria-hidden="true"></i></button></div>
+    <input class="in" id="pastaBusca" type="search" placeholder="Buscar: receita, hemograma, RG…" value="${esc(S.pastaBusca)}" style="margin-top:14px">
+    <div class="chips">${chip('todos', 'Todos')}${S.pasta.pessoas.map((p) => chip(p.id, p.nome)).join('')}</div>
+    <div class="seg" style="grid-template-columns:1fr 1fr">${seg('saude', 'Saúde')}${seg('documento', 'Documentos')}</div>
+    <div id="pastaLista">${pastaListaHtml()}</div>`;
+}
+function telaPastaDetalhe() {
+  const r = S.pasta.regs.find((x) => x.id === S.pastaSel);
+  if (!r) { S.pastaSel = null; return telaPasta(); }
+  const [, ic, cor] = tipoInfo(r.area, r.tipo);
+  const vinc = r.vinculo_id ? S.pasta.regs.find((x) => x.id === r.vinculo_id) : null;
+  const filhos = S.pasta.regs.filter((x) => x.vinculo_id === r.id);
+  const linha = (l, v) => v ? `<div class="between" style="padding:9px 0;border-bottom:1px solid var(--line)"><span class="mut small">${l}</span><span style="text-align:right">${v}</span></div>` : '';
+  const imgs = anexosCache.filter((a) => (a.mime || '').startsWith('image/'));
+  const outros = anexosCache.filter((a) => !(a.mime || '').startsWith('image/'));
+  return `<button class="btn sm ghost" data-act="pasta-back">‹ Voltar</button>
+    <div class="row" style="margin-top:14px"><div class="pi" style="background:var(--i${cor}bg);color:var(--i${cor});width:48px;height:48px;font-size:24px"><i class="ti ${ic}" aria-hidden="true"></i></div>
+      <div><h1 style="font-size:22px">${esc(r.tipo)}</h1><div class="mut small">${esc(nomePessoa(r.pessoa_id))}</div></div></div>
+    <div class="card" style="margin-top:14px;padding-top:4px;padding-bottom:4px">
+      ${linha('Descrição', esc(r.titulo))}${linha('Data', r.data ? fmtDate(r.data) : '')}${linha(r.area === 'saude' ? 'Médico / local' : 'Número / órgão', esc(r.profissional))}
+      ${linha('Ligado a', vinc ? `<button class="btn sm ghost" data-act="pasta-open" data-id="${vinc.id}">${esc(vinc.tipo)} ${vinc.data ? fmtDate(vinc.data) : ''}</button>` : '')}
+      ${r.obs ? `<div style="padding:10px 0"><div class="mut small">Observação</div><div style="white-space:pre-wrap;margin-top:4px">${esc(r.obs)}</div></div>` : ''}
+      <div class="small mut2" style="padding:8px 0">Registrado por ${esc(r.quem || '')} em ${fmtDate(r.criado_em)}</div></div>
+    ${filhos.length ? `<div class="sec">LIGADOS A ESTE REGISTRO</div>${filhos.map(cardRegistro).join('')}` : ''}
+    <div class="between"><div class="sec">ANEXOS</div><button class="btn sm" data-act="pasta-anexar" data-id="${r.id}"><i class="ti ti-paperclip" aria-hidden="true"></i> Anexar</button></div>
+    ${imgs.length ? `<div class="thumbs">${imgs.map((a) => `<button data-act="pasta-ver" data-id="${a.id}" style="padding:0;border:none;background:none"><img src="${urlsCache[a.caminho] || ''}" alt="${esc(a.nome)}"></button>`).join('')}</div>` : ''}
+    ${outros.map((a) => `<button class="card row" data-act="pasta-ver" data-id="${a.id}" style="width:100%;text-align:left;color:inherit;margin-top:8px"><i class="ti ti-file-type-pdf" style="font-size:24px;color:var(--bad)" aria-hidden="true"></i><span style="flex:1">${esc(a.nome)}</span><span class="mut">Abrir</span></button>`).join('')}
+    ${anexosCache.length ? '' : '<div class="card mut small">Nenhum anexo ainda. Tire uma foto ou escolha um PDF.</div>'}
+    <div class="grid2" style="margin-top:18px"><button class="btn ghost" data-act="pasta-editar" data-id="${r.id}">Editar</button><button class="btn ghost" data-act="pasta-excluir" data-id="${r.id}" style="color:var(--bad)">Excluir</button></div>`;
+}
+async function abrirDetalhe(id) {
+  S.pastaSel = id; anexosCache = [];
+  const { data, error } = await sb.from('pasta_anexos').select('*').eq('registro_id', id).order('id');
+  if (error) return fail(error);
+  anexosCache = data;
+  const imgs = data.filter((a) => (a.mime || '').startsWith('image/') && !urlsCache[a.caminho]);
+  if (imgs.length) {
+    const { data: urls } = await sb.storage.from('pasta').createSignedUrls(imgs.map((a) => a.caminho), 600);
+    (urls || []).forEach((u) => { if (u.signedUrl) urlsCache[u.path] = u.signedUrl; });
+    setTimeout(() => { urlsCache = {}; }, 9 * 60 * 1000);
+  }
+  render(); window.scrollTo(0, 0);
+}
+async function comprimir(file) {
+  if (!file.type.startsWith('image/') || file.size < 900000) return file;
+  try {
+    const bmp = await createImageBitmap(file);
+    const k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.82));
+    return blob ? new File([blob], file.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' }) : file;
+  } catch { return file; }
+}
+async function enviarAnexos(regId, files) {
+  let ok = 0;
+  for (const f0 of files) {
+    const f = await comprimir(f0);
+    const nomeSeguro = f.name.normalize('NFD').replace(/[^\w.\-]+/g, '_').slice(-60);
+    const caminho = `${regId}/${Date.now()}_${nomeSeguro}`;
+    const up = await sb.storage.from('pasta').upload(caminho, f, { contentType: f.type || 'application/octet-stream' });
+    if (up.error) { fail(up.error); continue; }
+    const ins = await sb.from('pasta_anexos').insert({ registro_id: regId, caminho, nome: f0.name, mime: f.type, tamanho: f.size });
+    if (ins.error) { fail(ins.error); continue; }
+    ok++;
+  }
+  return ok;
+}
+function formRegistro(r) {
+  const area = r?.area || S.pastaArea;
+  const pessoaPadrao = r?.pessoa_id || (S.pastaPessoa !== 'todos' ? S.pastaPessoa : S.pasta.pessoas.find((p) => p.nome === S.membro?.nome)?.id);
+  const consultas = S.pasta.regs.filter((x) => x.area === 'saude' && x.tipo === 'Consulta' && x.id !== r?.id);
+  sheet(`<div class="xb" style="font-size:18px">${r ? 'Editar registro' : 'Novo registro'}</div>
+    <label class="lb" for="fpP">Pessoa</label><select class="in" id="fpP">${S.pasta.pessoas.map((p) => `<option value="${p.id}" ${p.id === pessoaPadrao ? 'selected' : ''}>${esc(p.nome)}</option>`).join('')}</select>
+    <label class="lb" for="fpA">Onde guardar</label><select class="in" id="fpA" ${r ? 'disabled' : ''}><option value="saude" ${area === 'saude' ? 'selected' : ''}>Saúde</option><option value="documento" ${area === 'documento' ? 'selected' : ''}>Documentos</option></select>
+    <label class="lb" for="fpT">Tipo</label><select class="in" id="fpT"></select>
+    <label class="lb" for="fpTi">Descrição (opcional)</label><input class="in" id="fpTi" value="${esc(r?.titulo || '')}" placeholder="Ex.: clínico geral, hemograma, frente e verso">
+    <label class="lb" for="fpD">Data</label><input class="in" id="fpD" type="date" value="${r?.data || (r ? '' : isoDate(today()))}">
+    <label class="lb" for="fpPr" id="fpPrL">Médico / local</label><input class="in" id="fpPr" value="${esc(r?.profissional || '')}">
+    <div id="fpVBox"><label class="lb" for="fpV">Ligar a uma consulta (opcional)</label><select class="in" id="fpV"><option value="">Nenhuma</option>${consultas.map((c) => `<option value="${c.id}" data-p="${c.pessoa_id}" ${r?.vinculo_id === c.id ? 'selected' : ''}>${esc(nomePessoa(c.pessoa_id))} · ${c.data ? fmtDate(c.data) : ''} ${esc(c.titulo || '')}</option>`).join('')}</select></div>
+    <label class="lb" for="fpO">Observação (opcional)</label><textarea class="in" id="fpO" placeholder="O que o médico disse, remédios, próximos passos…">${esc(r?.obs || '')}</textarea>
+    ${r ? '' : `<label class="lb" for="fpF">Anexos (foto ou PDF)</label><input class="in" id="fpF" type="file" accept="image/*,application/pdf" multiple style="padding-top:10px">`}
+    <button class="btn full" data-act="pasta-salvar" data-id="${r?.id || ''}" style="margin-top:16px;height:52px">Salvar</button>
+    <button class="btn ghost full" data-act="fechar" style="margin-top:8px">Cancelar</button>`);
+  const ajusta = () => {
+    const a = document.getElementById('fpA').value;
+    document.getElementById('fpT').innerHTML = TIPOS[a].map(([t]) => `<option ${t === r?.tipo ? 'selected' : ''}>${t}</option>`).join('');
+    document.getElementById('fpPrL').textContent = a === 'saude' ? 'Médico / local' : 'Número / órgão emissor (opcional)';
+    document.getElementById('fpVBox').style.display = a === 'saude' ? 'block' : 'none';
+  };
+  document.getElementById('fpA').addEventListener('change', ajusta); ajusta();
+}
+async function entrarPasta() {
+  if (localStorage.getItem(BIO_KEY) && Date.now() - S.pastaOk > PASTA_TEMPO) {
+    if (!(await bioVerificar())) { toast('Biometria necessária para abrir a Pasta'); return false; }
+  }
+  S.pastaOk = Date.now(); return true;
+}
+document.addEventListener('input', (e) => {
+  if (e.target.id !== 'pastaBusca') return;
+  S.pastaBusca = e.target.value;
+  const box = document.getElementById('pastaLista'); if (box) box.innerHTML = pastaListaHtml();
+});
+Object.assign(actions, {
+  'pasta-pessoa': (el) => { S.pastaPessoa = el.dataset.id === 'todos' ? 'todos' : +el.dataset.id; render(); },
+  'pasta-area': (el) => { S.pastaArea = el.dataset.id; render(); },
+  'pasta-novo': () => formRegistro(null),
+  'pasta-open': async (el) => { await abrirDetalhe(+el.dataset.id); },
+  'pasta-back': () => { S.pastaSel = null; render(); },
+  'pasta-editar': (el) => formRegistro(S.pasta.regs.find((x) => x.id === +el.dataset.id)),
+  async 'pasta-salvar'(el) {
+    const id = el.dataset.id ? +el.dataset.id : null;
+    const area = document.getElementById('fpA').value;
+    const row = { pessoa_id: +val('fpP'), tipo: val('fpT'), titulo: val('fpTi') || null, data: val('fpD') || null,
+      profissional: val('fpPr') || null, obs: document.getElementById('fpO').value.trim() || null,
+      vinculo_id: area === 'saude' && val('fpV') ? +val('fpV') : null };
+    if (!id) row.area = area;
+    const files = [...(document.getElementById('fpF')?.files || [])];
+    el.textContent = files.length ? 'Enviando anexos…' : 'Salvando…';
+    const q = id ? sb.from('pasta_registros').update(row).eq('id', id).select().single() : sb.from('pasta_registros').insert(row).select().single();
+    const { data, error } = await q; if (error) return fail(error);
+    if (files.length) await enviarAnexos(data.id, files);
+    fecharSheetUsuario(); toast('Salvo'); await loadPasta(); await abrirDetalhe(data.id);
+  },
+  'pasta-anexar'(el) {
+    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*,application/pdf'; inp.multiple = true;
+    inp.onchange = async () => {
+      if (!inp.files.length) return;
+      toast('Enviando ' + inp.files.length + ' arquivo(s)…');
+      const n = await enviarAnexos(+el.dataset.id, [...inp.files]);
+      if (n) toast(n + ' anexo(s) salvo(s)');
+      await loadPasta(); await abrirDetalhe(+el.dataset.id);
+    };
+    inp.click();
+  },
+  async 'pasta-ver'(el) {
+    const a = anexosCache.find((x) => x.id === +el.dataset.id); if (!a) return;
+    const { data, error } = await sb.storage.from('pasta').createSignedUrl(a.caminho, 300);
+    if (error) return fail(error);
+    sheet(`<div class="between"><span class="b">${esc(a.nome)}</span><button class="btn sm ghost" data-act="fechar">Fechar</button></div>
+      ${(a.mime || '').startsWith('image/') ? `<img src="${data.signedUrl}" alt="" style="width:100%;border-radius:12px;margin-top:12px">` : ''}
+      <a class="btn full" href="${data.signedUrl}" target="_blank" rel="noopener" style="display:flex;align-items:center;justify-content:center;margin-top:12px;text-decoration:none">Abrir em tela cheia</a>
+      <button class="btn ghost full" data-act="pasta-del-anexo" data-id="${a.id}" style="margin-top:8px;color:var(--bad)">Excluir este anexo</button>
+      <div class="small mut2" style="margin-top:8px;text-align:center">O link deste arquivo vale por 5 minutos.</div>`);
+  },
+  async 'pasta-del-anexo'(el) {
+    if (el.dataset.ok !== '1') { el.dataset.ok = '1'; el.textContent = 'Toque de novo para confirmar'; return; }
+    const a = anexosCache.find((x) => x.id === +el.dataset.id);
+    await sb.storage.from('pasta').remove([a.caminho]);
+    const { error } = await sb.from('pasta_anexos').delete().eq('id', a.id); if (error) return fail(error);
+    fecharSheetUsuario(); toast('Anexo excluído'); await loadPasta(); await abrirDetalhe(a.registro_id);
+  },
+  async 'pasta-excluir'(el) {
+    if (el.dataset.ok !== '1') { el.dataset.ok = '1'; el.textContent = 'Confirmar exclusão'; return; }
+    const id = +el.dataset.id;
+    const { data: ax } = await sb.from('pasta_anexos').select('caminho').eq('registro_id', id);
+    if (ax?.length) await sb.storage.from('pasta').remove(ax.map((x) => x.caminho));
+    const { error } = await sb.from('pasta_registros').delete().eq('id', id); if (error) return fail(error);
+    S.pastaSel = null; toast('Registro excluído'); await loadPasta(); render();
+  },
+  tema(el) {
+    const t = el.dataset.id;
+    try { localStorage.setItem('homeia_tema', t); } catch {}
+    if (t === 'light') document.documentElement.dataset.theme = 'light'; else delete document.documentElement.dataset.theme;
+    document.querySelector('meta[name=theme-color]').content = t === 'light' ? '#F3F6F4' : '#08130F';
+    render();
+  }
+});
+
 document.addEventListener('click', async (e) => {
   const el = e.target.closest('[data-act]'); if (!el) return;
   const fn = actions[el.dataset.act]; if (!fn) return;
@@ -570,7 +811,7 @@ function render() {
   if (!S.session) { $view.innerHTML = telaLogin(); return; }
   if (!S.membro) { $view.innerHTML = telaAguardando(); return; }
   if (localStorage.getItem(BIO_KEY) && !S.unlocked) { $view.innerHTML = telaBloqueio(); document.querySelector('nav.tabs')?.remove(); return; }
-  const body = S.tab === 'inicio' ? telaInicio() : S.tab === 'estoque' ? telaEstoque() : S.tab === 'contas' ? telaContas() : telaManut();
+  const body = S.tab === 'inicio' ? telaInicio() : S.tab === 'estoque' ? telaEstoque() : S.tab === 'contas' ? telaContas() : S.tab === 'pasta' ? telaPasta() : telaManut();
   $view.innerHTML = body;
   document.querySelector('nav.tabs')?.remove();
   document.getElementById('app').insertAdjacentHTML('beforeend', navHtml());
@@ -593,6 +834,7 @@ window.addEventListener('popstate', async () => {
   if (document.getElementById('sheet')) { closeSheet(); }
   else if (S.tab === 'estoque' && S.estoqueView !== 'lista') { S.estoqueView = 'lista'; }
   else if (S.tab === 'manut' && S.manutSel) { S.manutSel = null; }
+  else if (S.tab === 'pasta' && S.pastaSel) { S.pastaSel = null; }
   else if (S.tab !== 'inicio') { S.tab = 'inicio'; render(); await loadTab(); }
   render(); window.scrollTo(0, 0);
 });
