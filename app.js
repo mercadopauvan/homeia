@@ -227,7 +227,8 @@ function telaBaixas() {
     <p class="mut small">Tudo que foi bipado. Entra junto com as baixas do APPS PAUVAN na hora de lançar no Plenus.</p>
     ${baixasCache.length ? baixasCache.map((b) => `<div class="card between"><div><div class="b">${esc(b.produto)}</div>
       <div class="mut small">${fmtDate(b.criado_em)} · ${esc(b.quem)} · ${b.item_id ? 'estoque da casa' : 'sem controle'}</div></div>
-      <div style="text-align:right"><div class="xb">${Number(b.qtd)}</div><div class="small" style="color:${b.lancado_plenus_em ? 'var(--g2)' : 'var(--warn)'}">${b.lancado_plenus_em ? 'lançado' : 'pendente'}</div></div></div>`).join('')
+      <div style="text-align:right"><div class="xb">${Number(b.qtd)}</div><div class="small" style="color:${b.lancado_plenus_em ? 'var(--g2)' : 'var(--warn)'}">${b.lancado_plenus_em ? 'lançado' : 'pendente'}</div>
+      ${b.lancado_plenus_em ? '' : `<button class="btn sm ghost" data-act="baixa-excluir" data-id="${b.id}" style="margin-top:6px;color:var(--bad);height:30px;font-size:12px">Excluir</button>`}</div></div>`).join('')
       : '<div class="card mut">Nenhuma baixa ainda.</div>'}`;
 }
 
@@ -431,6 +432,16 @@ const actions = {
   async baixas() {
     const { data, error } = await sb.from('movimentos_estoque').select('*').eq('baixa_consumo', true).order('criado_em', { ascending: false }).limit(60);
     if (error) return fail(error); baixasCache = data; S.estoqueView = 'baixas'; render();
+  },
+  async 'baixa-excluir'(el) {
+    if (el.dataset.ok !== '1') { el.dataset.ok = '1'; el.textContent = 'Confirmar'; return; }
+    const b = baixasCache.find((x) => x.id === +el.dataset.id); if (!b) return;
+    if (b.item_id) {
+      const { data: it } = await sb.from('itens_estoque').select('qtd').eq('id', b.item_id).maybeSingle();
+      if (it) { const r = await sb.from('itens_estoque').update({ qtd: Math.max(0, Number(it.qtd) - Number(b.qtd)) }).eq('id', b.item_id); if (r.error) return fail(r.error); }
+    }
+    const { error } = await sb.from('movimentos_estoque').delete().eq('id', b.id); if (error) return fail(error);
+    baixasCache = baixasCache.filter((x) => x.id !== b.id); toast('Baixa excluída'); await loadEstoque(); render();
   },
   'estoque-lista': () => { S.estoqueView = 'lista'; render(); },
 
