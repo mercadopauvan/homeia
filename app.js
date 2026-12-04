@@ -352,17 +352,20 @@ async function posLeitura(ean, itemId) {
     if (item && !item.ean) { await sb.from('itens_estoque').update({ ean }).eq('id', item.id); item.ean = ean; }
   }
   const controlado = !!item;
+  let nomeMercado = null;
+  if (!controlado) { const { data: pm } = await sb.from('produtos_mercado').select('descricao, sku').eq('ean', ean).maybeSingle(); nomeMercado = pm; }
   sheet(`<div class="mut small">Código lido: ${esc(ean)}</div>
+    ${nomeMercado ? `<div class="xb" style="font-size:20px;margin:6px 0">${esc(nomeMercado.descricao)}</div><div class="small mut2">SKU ${nomeMercado.sku || ''} no Plenus</div>` : controlado ? '' : '<div class="small" style="color:var(--warn);margin-top:6px">Código não encontrado nos cadastros do mercado. Confira se é o produto certo.</div>'}
     ${controlado ? `<div class="xb" style="font-size:20px;margin:6px 0">${esc(item.nome)}</div><div class="small" style="color:var(--g2)">Controlado no estoque da casa</div>`
       : `<div class="small mut" style="margin:6px 0 10px">Produto fora do estoque da casa. Vai só para as baixas de consumo próprio.</div>
          <label class="between" style="padding:12px 14px;border:1px solid var(--line);border-radius:12px;cursor:pointer">
            <span><span class="b">Controlar no estoque da casa</span><br><span class="small mut">Ligue só se quiser acompanhar este item</span></span>
            <input type="checkbox" id="ctrl" style="width:44px;height:24px;accent-color:var(--g)"></label>
-         <div id="capBox" style="display:none"><label class="lb" for="nomeProd">Nome do produto</label><input class="in" id="nomeProd" placeholder="Ex.: Amaciante">
+         <div id="capBox" style="display:none"><label class="lb" for="nomeProd">Nome do produto</label><input class="in" id="nomeProd" placeholder="Ex.: Amaciante" value="${esc(nomeMercado?.descricao || '')}">
          <label class="lb" for="cap">Quantidade de "100%" (cheio)</label><input class="in" id="cap" inputmode="decimal" value="2"></div>`}
     <label class="lb" for="qtdIn">Quantos você está pegando?</label>
     <input class="in" id="qtdIn" inputmode="decimal" value="1">
-    <button class="btn full" data-act="confirma-leitura" data-ean="${esc(ean)}" data-id="${item?.id || ''}" style="margin-top:14px;height:52px">Confirmar</button>
+    <button class="btn full" data-act="confirma-leitura" data-ean="${esc(ean)}" data-nome="${esc(nomeMercado?.descricao || '')}" data-id="${item?.id || ''}" style="margin-top:14px;height:52px">Confirmar</button>
     <button class="btn ghost full" data-act="fechar" style="margin-top:8px">Cancelar</button>`);
   document.getElementById('ctrl')?.addEventListener('change', (e) => { document.getElementById('capBox').style.display = e.target.checked ? 'block' : 'none'; });
 }
@@ -411,7 +414,7 @@ const actions = {
           const { data, error } = await sb.from('itens_estoque').insert({ nome, ean, qtd: 0, capacidade: cap }).select().single();
           if (error) throw error; item = data;
         } else {
-          const nome = 'Código ' + ean;
+          const nome = el.dataset.nome || 'Código ' + ean;
           const { error } = await sb.from('movimentos_estoque').insert({ produto: nome, ean, qtd: q, tipo: 'entrada', baixa_consumo: true });
           if (error) throw error; fecharSheetUsuario(); return toast(q + ' un. registrada nas baixas');
         }
