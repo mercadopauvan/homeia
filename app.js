@@ -54,15 +54,18 @@ async function bioAtivar() {
     render();
   } catch (e) { toast('Não foi possível ativar a biometria'); }
 }
-async function bioDesbloquear() {
+let bioPedindo = false;
+async function bioDesbloquear(auto) {
+  if (bioPedindo) return; bioPedindo = true;
   try {
     await navigator.credentials.get({ publicKey: {
       challenge: crypto.getRandomValues(new Uint8Array(32)),
       allowCredentials: [{ type: 'public-key', id: unb64(localStorage.getItem(BIO_KEY)) }],
       userVerification: 'required', timeout: 60000
     } });
-    S.unlocked = true; await loadTab(); render();
-  } catch (e) { toast('Não reconheceu. Tente de novo.'); }
+    S.unlocked = true; render(); await loadTab(); realtime(); render();
+  } catch (e) { if (!auto) toast('Não reconheceu. Tente de novo.'); }
+  finally { bioPedindo = false; }
 }
 
 /* ---------- carga de dados ---------- */
@@ -839,8 +842,9 @@ window.addEventListener('popstate', async () => {
   render(); window.scrollTo(0, 0);
 });
 
-let rtTimer = null;
+let rtTimer = null, rtOn = false;
 function realtime() {
+  if (rtOn) return; rtOn = true;
   sb.channel('homeia').on('postgres_changes', { event: '*', schema: 'public' }, () => {
     clearTimeout(rtTimer);
     rtTimer = setTimeout(async () => { if (document.getElementById('sheet')) return; await loadTab(); render(); }, 600);
@@ -857,6 +861,15 @@ async function boot() {
     if (m && S.unlocked) { await loadTab(); realtime(); }
   }
   render();
+  if (S.membro && !S.unlocked && localStorage.getItem(BIO_KEY)) setTimeout(() => bioDesbloquear(true), 250);
 }
-document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible' && S.membro && S.unlocked) { await loadTab(); render(); } });
+let escondidoEm = 0;
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'hidden') { escondidoEm = Date.now(); return; }
+  if (!S.membro) return;
+  if (S.unlocked && localStorage.getItem(BIO_KEY) && escondidoEm && Date.now() - escondidoEm > 60000) {
+    S.unlocked = false; closeSheet(); render(); setTimeout(() => bioDesbloquear(true), 250); return;
+  }
+  if (S.unlocked) { await loadTab(); render(); }
+});
 boot();
