@@ -92,11 +92,11 @@ async function loadManut() {
 }
 async function loadTab() {
   try {
-    if (S.tab === 'inicio') await Promise.all([loadEstoque(), loadContas(), loadManut()]);
+    if (S.tab === 'inicio') await Promise.all([loadEstoque(), loadContas(), loadManut(), loadCiclo().catch(() => {})]);
     if (S.tab === 'estoque') await loadEstoque();
     if (S.tab === 'contas') await loadContas();
     if (S.tab === 'manut') await loadManut();
-    if (S.tab === 'pasta') await loadPasta();
+    if (S.tab === 'pasta') { await loadPasta(); if (S.pastaArea === 'ciclo') await loadCiclo(); }
   } catch (e) { fail(e); }
 }
 
@@ -171,6 +171,12 @@ function telaInicio() {
   if (acabando.length) att.push({ tab: 'estoque', txt: acabando.length === 1 ? acabando[0].nome + ' acabando' : acabando.length + ' itens acabando', sub: acabando.map((a) => a.nome).slice(0, 4).join(', ') });
   for (const a of S.manut) for (const t of a.tarefas_manutencao) {
     const i = tarefaInfo(t); if (i.late || i.soon) att.push({ tab: 'manut', txt: a.nome + ': ' + t.nome.toLowerCase(), sub: i.status, warn: i.late });
+  }
+  if (S.ciclo.mens.length) {
+    const c = cicloCalc(), hj = today();
+    const f = c.prox ? daysBetween(hj, c.prox) : null;
+    if (!c.aberta && f != null && f >= 0 && f <= 3) att.push({ tab: 'pasta', txt: 'Ciclo: menstruação prevista ' + (f === 0 ? 'para hoje' : 'em ' + f + ' dia(s)'), sub: 'Amanda · estimativa' });
+    else if (c.fertilAtual && daysBetween(hj, c.fertilAtual.ini) <= 2 && hj <= c.fertilAtual.fim) att.push({ tab: 'pasta', txt: hj >= c.fertilAtual.ini ? 'Ciclo: período fértil agora' : 'Ciclo: período fértil começa em ' + daysBetween(hj, c.fertilAtual.ini) + ' dia(s)', sub: 'Amanda · estimativa' });
   }
   const falta = S.contasMes ? S.contasMes.lanc.filter((l) => !l.pago).reduce((s, l) => s + Number(l.valor), 0) : 0;
   const semReg = S.manut.reduce((n, a) => n + a.tarefas_manutencao.filter((t) => !t.ultima_em).length, 0);
@@ -633,10 +639,10 @@ function telaPasta() {
   const seg = (id, l) => `<button data-act="pasta-area" data-id="${id}" class="${S.pastaArea === id ? 'on' : ''}">${l}</button>`;
   return `<div class="between"><div><div class="brand">HOMEIA</div><h1>Pasta da família</h1></div>
       <button class="btn" data-act="pasta-novo" aria-label="Novo registro" style="width:44px;padding:0;font-size:22px"><i class="ti ti-plus" aria-hidden="true"></i></button></div>
-    <input class="in" id="pastaBusca" type="search" placeholder="Buscar: receita, hemograma, RG…" value="${esc(S.pastaBusca)}" style="margin-top:14px">
+    ${S.pastaArea === 'ciclo' ? '' : `<input class="in" id="pastaBusca" type="search" placeholder="Buscar: receita, hemograma, RG…" value="${esc(S.pastaBusca)}" style="margin-top:14px">`}
     <div class="chips">${chip('todos', 'Todos')}${S.pasta.pessoas.map((p) => chip(p.id, p.nome)).join('')}</div>
-    <div class="seg" style="grid-template-columns:1fr 1fr">${seg('saude', 'Saúde')}${seg('documento', 'Documentos')}</div>
-    <div id="pastaLista">${pastaListaHtml()}</div>`;
+    ${S.pastaPessoa === amandaId() ? (S.pastaArea === 'ciclo' ? telaCiclo() : `<div class="seg" style="grid-template-columns:1fr 1fr 1fr">${seg('saude', 'Saúde')}${seg('documento', 'Documentos')}${seg('ciclo', 'Ciclo')}</div><div id="pastaLista">${pastaListaHtml()}</div>`)
+      : `<div class="seg" style="grid-template-columns:1fr 1fr">${seg('saude', 'Saúde')}${seg('documento', 'Documentos')}</div><div id="pastaLista">${pastaListaHtml()}</div>`}`;
 }
 function telaPastaDetalhe() {
   const r = S.pasta.regs.find((x) => x.id === S.pastaSel);
@@ -736,8 +742,8 @@ document.addEventListener('input', (e) => {
   const box = document.getElementById('pastaLista'); if (box) box.innerHTML = pastaListaHtml();
 });
 Object.assign(actions, {
-  'pasta-pessoa': (el) => { S.pastaPessoa = el.dataset.id === 'todos' ? 'todos' : +el.dataset.id; render(); },
-  'pasta-area': (el) => { S.pastaArea = el.dataset.id; render(); },
+  'pasta-pessoa': (el) => { S.pastaPessoa = el.dataset.id === 'todos' ? 'todos' : +el.dataset.id; if (S.pastaArea === 'ciclo' && S.pastaPessoa !== amandaId()) S.pastaArea = 'saude'; render(); },
+  'pasta-area': async (el) => { S.pastaArea = el.dataset.id; if (S.pastaArea === 'ciclo') { S.pastaBusca = ''; await loadCiclo().catch(fail); } render(); },
   'pasta-novo': () => formRegistro(null),
   'pasta-open': async (el) => { await abrirDetalhe(+el.dataset.id); },
   'pasta-back': () => { S.pastaSel = null; render(); },
@@ -798,6 +804,156 @@ Object.assign(actions, {
     if (t === 'light') document.documentElement.dataset.theme = 'light'; else delete document.documentElement.dataset.theme;
     document.querySelector('meta[name=theme-color]').content = t === 'light' ? '#F3F6F4' : '#08130F';
     render();
+  }
+});
+
+/* ---------- CICLO (Amanda) e relações ---------- */
+S.ciclo = { mens: [], rel: [] }; S.cicloMes = firstOfMonth(new Date());
+function amandaId() { return S.pasta.pessoas.find((p) => p.nome === 'Amanda')?.id; }
+const dISO = (d) => isoDate(d);
+const addD = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const pD = (s) => new Date(s + 'T00:00:00');
+async function loadCiclo() {
+  const [m, r] = await Promise.all([
+    sb.from('ciclo_menstruacao').select('*, pessoas!inner(nome)').eq('pessoas.nome', 'Amanda').order('inicio'),
+    sb.from('relacoes').select('*').order('data')
+  ]);
+  if (m.error) throw m.error; if (r.error) throw r.error;
+  S.ciclo = { mens: m.data, rel: r.data };
+}
+function cicloCalc() {
+  const ms = S.ciclo.mens;
+  const starts = ms.map((m) => pD(m.inicio));
+  const gaps = []; for (let i = 1; i < starts.length; i++) { const g = daysBetween(starts[i - 1], starts[i]); if (g >= 18 && g <= 45) gaps.push(g); }
+  const ult = gaps.slice(-6);
+  const media = ult.length ? Math.round(ult.reduce((a, b) => a + b, 0) / ult.length) : 28;
+  const durs = ms.filter((m) => m.fim).map((m) => daysBetween(pD(m.inicio), pD(m.fim)) + 1).filter((d) => d > 0 && d <= 12).slice(-6);
+  const dur = durs.length ? Math.round(durs.reduce((a, b) => a + b, 0) / durs.length) : 5;
+  const previstos = [];
+  if (starts.length) { let s = addD(starts[starts.length - 1], media); for (let i = 0; i < 8; i++) { previstos.push(s); s = addD(s, media); } }
+  const todos = [...starts, ...previstos];
+  const ferteis = [];
+  for (let i = 1; i < todos.length; i++) { const ov = addD(todos[i], -14); ferteis.push({ ini: addD(ov, -5), fim: addD(ov, 1), ov }); }
+  const hoje = today();
+  const ultimo = starts[starts.length - 1];
+  const prox = previstos.find((p) => p >= hoje) || previstos[0];
+  const fertilAtual = ferteis.find((f) => f.fim >= hoje);
+  const aberta = ms.length && !ms[ms.length - 1].fim && daysBetween(pD(ms[ms.length - 1].inicio), hoje) <= 12 ? ms[ms.length - 1] : null;
+  return { starts, previstos, ferteis, media, dur, ultimo, prox, fertilAtual, aberta, n: ms.length, dia: ultimo ? daysBetween(ultimo, hoje) + 1 : null };
+}
+function diaInfo(d, c) {
+  const k = dISO(d);
+  let mens = false, prev = false, fert = false, ov = false;
+  for (const m of S.ciclo.mens) { const fim = m.fim ? pD(m.fim) : addD(pD(m.inicio), c.dur - 1); if (d >= pD(m.inicio) && d <= fim) mens = true; }
+  if (!mens) for (const p of c.previstos) if (d >= p && d <= addD(p, c.dur - 1)) prev = true;
+  for (const f of c.ferteis) { if (d >= f.ini && d <= f.fim) fert = true; if (dISO(f.ov) === k) ov = true; }
+  const rels = S.ciclo.rel.filter((r) => r.data === k);
+  return { mens, prev, fert, ov, rels };
+}
+function telaCiclo() {
+  const c = cicloCalc();
+  const hoje = today();
+  const fmtC = (d) => d ? String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') : '';
+  let resumo;
+  if (!c.n) resumo = `<div class="b" style="font-size:18px">Comece registrando</div><div class="small">Toque em "Menstruação" no primeiro dia da próxima. Com 2 ou 3 ciclos, as previsões ficam bem mais certas.</div>`;
+  else {
+    const faltam = c.prox ? daysBetween(hoje, c.prox) : null;
+    const fert = c.fertilAtual ? (hoje >= c.fertilAtual.ini ? `Período fértil agora (até ${fmtC(c.fertilAtual.fim)})` : `Período fértil previsto: ${fmtC(c.fertilAtual.ini)} a ${fmtC(c.fertilAtual.fim)}`) : '';
+    resumo = `<div class="small">Hoje · ${hoje.getDate()} de ${hoje.toLocaleDateString('pt-BR', { month: 'long' })}</div>
+      <div class="xb" style="font-size:24px;margin:2px 0">${c.aberta ? 'Menstruada · dia ' + (daysBetween(pD(c.aberta.inicio), hoje) + 1) : 'Dia ' + c.dia + ' do ciclo'}</div>
+      <div class="small">${[fert, faltam != null ? (faltam > 0 ? `próxima menstruação em ~${faltam} dias (${fmtC(c.prox)})` : faltam === 0 ? 'menstruação prevista para hoje' : `menstruação atrasada ${-faltam} dia(s)`) : ''].filter(Boolean).join(' · ')}</div>`;
+  }
+  const m = S.cicloMes, primeiro = new Date(m.getFullYear(), m.getMonth(), 1), nDias = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
+  let cal = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map((x) => `<div class="mut2" style="font-size:11px">${x}</div>`).join('');
+  for (let i = 0; i < primeiro.getDay(); i++) cal += '<div></div>';
+  for (let d = 1; d <= nDias; d++) {
+    const dt = new Date(m.getFullYear(), m.getMonth(), d), inf = diaInfo(dt, c);
+    let st = 'height:38px;border-radius:10px;display:flex;align-items:center;justify-content:center;position:relative;border:none;font-size:13px;color:var(--txt);background:none;padding:0;';
+    if (inf.mens) st += 'background:var(--i5bg);color:var(--i5);font-weight:700;';
+    else if (inf.ov) st += 'background:var(--g2);color:var(--onG);font-weight:700;';
+    else if (inf.fert) st += 'background:var(--i3bg);color:var(--i3);';
+    if (inf.prev) st += 'outline:1.5px dashed var(--i5);outline-offset:-2px;color:var(--i5);';
+    if (dISO(dt) === dISO(hoje)) st += 'box-shadow:inset 0 0 0 2px var(--txt);';
+    const semP = inf.rels.some((r) => !r.preservativo);
+    const dot = inf.rels.length ? `<span style="position:absolute;bottom:3px;width:6px;height:6px;border-radius:50%;${semP ? 'background:none;border:1.5px solid #C23F7A' : 'background:#C23F7A'}"></span>` : '';
+    cal += `<button data-act="ciclo-dia" data-id="${dISO(dt)}" style="${st}">${d}${dot}</button>`;
+  }
+  const leg = (sw, t) => `<span class="row" style="gap:5px">${sw}${t}</span>`;
+  return `<div class="seg" style="grid-template-columns:1fr 1fr 1fr">${['saude:Saúde', 'documento:Documentos', 'ciclo:Ciclo'].map((x) => { const [id, l] = x.split(':'); return `<button data-act="pasta-area" data-id="${id}" class="${S.pastaArea === id ? 'on' : ''}">${l}</button>`; }).join('')}</div>
+    <div class="card" style="background:var(--i5bg);border-color:transparent;color:var(--i5)">${resumo}</div>
+    <div class="grid2" style="margin-bottom:10px">
+      <button class="btn" data-act="ciclo-mens" style="background:#C23F3F;color:#fff"><i class="ti ti-droplet" aria-hidden="true"></i> ${c.aberta ? 'Menstruação terminou' : 'Menstruação começou'}</button>
+      <button class="btn ghost" data-act="ciclo-rel" data-id="${dISO(hoje)}" style="color:#C23F7A;border-color:#C23F7A"><i class="ti ti-heart" aria-hidden="true"></i> Relação</button></div>
+    <div class="card">
+      <div class="between" style="margin-bottom:10px"><button class="btn sm ghost" data-act="ciclo-mes" data-id="-1" aria-label="Mês anterior">‹</button>
+        <span class="b" style="text-transform:capitalize">${m.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })}</span>
+        <button class="btn sm ghost" data-act="ciclo-mes" data-id="1" aria-label="Próximo mês">›</button></div>
+      <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center">${cal}</div>
+      <div class="row small mut" style="flex-wrap:wrap;gap:10px;margin-top:12px">
+        ${leg('<i style="width:10px;height:10px;border-radius:3px;background:var(--i5bg);border:1px solid var(--i5)"></i>', 'Menstruação')}
+        ${leg('<i style="width:10px;height:10px;border-radius:3px;background:var(--i3bg)"></i>', 'Fértil')}
+        ${leg('<i style="width:10px;height:10px;border-radius:3px;background:var(--g2)"></i>', 'Ovulação')}
+        ${leg('<i style="width:10px;height:10px;border-radius:3px;border:1.5px dashed var(--i5)"></i>', 'Prevista')}
+        ${leg('<i style="width:6px;height:6px;border-radius:50%;background:#C23F7A"></i>', 'Relação')}
+        ${leg('<i style="width:7px;height:7px;border-radius:50%;border:1.5px solid #C23F7A"></i>', 'Sem preservativo')}</div></div>
+    <div class="grid2"><div class="card" style="margin:0"><div class="small mut">Ciclo médio</div><div class="xb" style="font-size:18px">${c.media} dias</div></div>
+      <div class="card" style="margin:0"><div class="small mut">Duração média</div><div class="xb" style="font-size:18px">${c.dur} dias</div></div></div>
+    <div class="small mut2" style="margin-top:10px">${c.n < 2 ? 'Médias padrão (28 e 5 dias) até ter mais registros. ' : ''}Previsões são estimativas e não servem como método para evitar gravidez.</div>`;
+}
+Object.assign(actions, {
+  'ciclo-mes': (el) => { S.cicloMes = new Date(S.cicloMes.getFullYear(), S.cicloMes.getMonth() + +el.dataset.id, 1); render(); },
+  'ciclo-mens'() {
+    const c = cicloCalc();
+    if (c.aberta) sheet(`<div class="xb" style="font-size:18px">Menstruação terminou</div><label class="lb" for="cmD">Último dia</label><input class="in" id="cmD" type="date" value="${dISO(today())}">
+      <button class="btn full" data-act="ciclo-mens-ok" data-id="${c.aberta.id}" style="margin-top:14px">Salvar</button>`);
+    else sheet(`<div class="xb" style="font-size:18px">Menstruação começou</div><label class="lb" for="cmD">Primeiro dia</label><input class="in" id="cmD" type="date" value="${dISO(today())}">
+      <label class="lb" for="cmO">Observação (opcional)</label><input class="in" id="cmO" placeholder="Cólica, fluxo intenso…">
+      <button class="btn full" data-act="ciclo-mens-ok" style="margin-top:14px">Salvar</button>`);
+  },
+  async 'ciclo-mens-ok'(el) {
+    const d = val('cmD'); if (!d) return toast('Informe a data');
+    const r = el.dataset.id ? await sb.from('ciclo_menstruacao').update({ fim: d }).eq('id', +el.dataset.id)
+      : await sb.from('ciclo_menstruacao').insert({ pessoa_id: amandaId(), inicio: d, obs: val('cmO') || null });
+    if (r.error) return fail(r.error);
+    fecharSheetUsuario(); toast('Registrado'); await loadCiclo(); render();
+  },
+  'ciclo-rel'(el) {
+    sheet(`<div class="xb" style="font-size:18px">Registrar relação</div>
+      <label class="lb" for="crD">Data</label><input class="in" id="crD" type="date" value="${el.dataset.id || dISO(today())}">
+      <label class="lb">Preservativo</label>
+      <div class="seg" style="grid-template-columns:1fr 1fr;margin:0"><button data-act="ciclo-prs" data-id="1" class="on">Com</button><button data-act="ciclo-prs" data-id="0">Sem</button></div>
+      <label class="lb" for="crO">Observação (opcional)</label><input class="in" id="crO">
+      <button class="btn full" data-act="ciclo-rel-ok" style="margin-top:14px">Salvar</button>`);
+  },
+  'ciclo-prs'(el) { el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el)); },
+  async 'ciclo-rel-ok'() {
+    const d = val('crD'); if (!d) return toast('Informe a data');
+    const prs = document.querySelector('[data-act="ciclo-prs"].on')?.dataset.id !== '0';
+    const { error } = await sb.from('relacoes').insert({ data: d, preservativo: prs, obs: val('crO') || null });
+    if (error) return fail(error);
+    fecharSheetUsuario(); toast('Registrado'); await loadCiclo(); render();
+  },
+  'ciclo-dia'(el) {
+    const k = el.dataset.id, d = pD(k);
+    const ms = S.ciclo.mens.filter((m) => m.inicio === k || m.fim === k);
+    const rs = S.ciclo.rel.filter((r) => r.data === k);
+    sheet(`<div class="between"><div class="xb" style="font-size:18px">${fmtDate(k)}</div><button class="btn sm ghost" data-act="fechar">Fechar</button></div>
+      ${ms.map((m) => `<div class="card between" style="margin-top:10px"><span>${m.inicio === k ? 'Início da menstruação' : 'Fim da menstruação'}</span><button class="btn sm ghost" data-act="ciclo-del" data-t="m" data-id="${m.id}" data-f="${m.inicio === k ? 'inicio' : 'fim'}" style="color:var(--bad)">Excluir</button></div>`).join('')}
+      ${rs.map((r) => `<div class="card between" style="margin-top:10px"><span>Relação · ${r.preservativo ? 'com' : 'sem'} preservativo${r.obs ? ' · ' + esc(r.obs) : ''}</span><button class="btn sm ghost" data-act="ciclo-del" data-t="r" data-id="${r.id}" style="color:var(--bad)">Excluir</button></div>`).join('')}
+      ${ms.length || rs.length ? '' : '<div class="mut small" style="margin-top:10px">Nada registrado neste dia.</div>'}
+      <div class="grid2" style="margin-top:14px"><button class="btn ghost" data-act="ciclo-mens-dia" data-id="${k}">Menstruação começou</button><button class="btn ghost" data-act="ciclo-rel" data-id="${k}">Relação</button></div>`);
+  },
+  async 'ciclo-mens-dia'(el) {
+    const { error } = await sb.from('ciclo_menstruacao').insert({ pessoa_id: amandaId(), inicio: el.dataset.id });
+    if (error) return fail(error); fecharSheetUsuario(); toast('Registrado'); await loadCiclo(); render();
+  },
+  async 'ciclo-del'(el) {
+    if (el.dataset.ok !== '1') { el.dataset.ok = '1'; el.textContent = 'Confirmar'; return; }
+    let r;
+    if (el.dataset.t === 'r') r = await sb.from('relacoes').delete().eq('id', +el.dataset.id);
+    else if (el.dataset.f === 'fim') r = await sb.from('ciclo_menstruacao').update({ fim: null }).eq('id', +el.dataset.id);
+    else r = await sb.from('ciclo_menstruacao').delete().eq('id', +el.dataset.id);
+    if (r.error) return fail(r.error); fecharSheetUsuario(); toast('Excluído'); await loadCiclo(); render();
   }
 });
 
