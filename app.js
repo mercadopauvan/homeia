@@ -331,8 +331,8 @@ const val = (id) => document.getElementById(id)?.value?.trim();
 async function abrirScanner(itemId) {
   const alvo = itemId ? S.estoque.find((s) => s.id === itemId) : null;
   sheet(`<div class="between"><span class="b">${alvo ? 'Repor ' + esc(alvo.nome) : 'Bipar produto'}</span><button class="btn sm ghost" data-act="fechar">Fechar</button></div>
-    <video class="cam" id="cam" playsinline muted style="margin:12px 0"></video>
-    <div class="mut small" id="camMsg">Aponte a câmera para o código de barras.</div>
+    <div class="camwrap"><video class="cam" id="cam" playsinline muted></video><div class="mira"></div><div class="laser"></div></div>
+    <div class="mut small" id="camMsg" style="text-align:center">Centralize o código de barras dentro do quadro</div>
     <label class="lb" for="eanIn">Ou digite o código</label>
     <div class="row"><input class="in" id="eanIn" inputmode="numeric"><button class="btn" data-act="ean-ok" data-id="${itemId || ''}">OK</button></div>`);
   if (!('BarcodeDetector' in window)) { document.getElementById('camMsg').textContent = 'Este celular não lê código pela câmera aqui. Digite o código abaixo.'; return; }
@@ -358,16 +358,17 @@ async function posLeitura(ean, itemId) {
     ${nomeMercado ? `<div class="xb" style="font-size:20px;margin:6px 0">${esc(nomeMercado.descricao)}</div><div class="small mut2">SKU ${nomeMercado.sku || ''} no Plenus</div>` : controlado ? '' : '<div class="small" style="color:var(--warn);margin-top:6px">Código não encontrado nos cadastros do mercado. Confira se é o produto certo.</div>'}
     ${controlado ? `<div class="xb" style="font-size:20px;margin:6px 0">${esc(item.nome)}</div><div class="small" style="color:var(--g2)">Controlado no estoque da casa</div>`
       : `<div class="small mut" style="margin:6px 0 10px">Produto fora do estoque da casa. Vai só para as baixas de consumo próprio.</div>
-         <label class="between" style="padding:12px 14px;border:1px solid var(--line);border-radius:12px;cursor:pointer">
-           <span><span class="b">Controlar no estoque da casa</span><br><span class="small mut">Ligue só se quiser acompanhar este item</span></span>
-           <input type="checkbox" id="ctrl" style="width:44px;height:24px;accent-color:var(--g)"></label>
+         <label class="between card" style="margin:0;cursor:pointer">
+           <span><span class="b">Controlar no estoque da casa</span><br><span class="small mut2" id="ctrlTxt">Desligado: só registra a baixa</span></span>
+           <span class="switch"><input type="checkbox" id="ctrl" aria-label="Controlar no estoque da casa"><span></span></span></label>
          <div id="capBox" style="display:none"><label class="lb" for="nomeProd">Nome do produto</label><input class="in" id="nomeProd" placeholder="Ex.: Amaciante" value="${esc(nomeMercado?.descricao || '')}">
          <label class="lb" for="cap">Quantidade de "100%" (cheio)</label><input class="in" id="cap" inputmode="decimal" value="2"></div>`}
-    <label class="lb" for="qtdIn">Quantos você está pegando?</label>
-    <input class="in" id="qtdIn" inputmode="decimal" value="1">
+    <div class="lb" style="text-align:center;margin-top:16px">Quantidade</div>
+    <div class="stepper"><button data-act="qtd" data-id="-1" aria-label="Menos" class="menos">−</button><span id="qtdTxt">1</span><button data-act="qtd" data-id="1" aria-label="Mais" class="mais">+</button></div>
+    <input type="hidden" id="qtdIn" value="1">
     <button class="btn full" data-act="confirma-leitura" data-ean="${esc(ean)}" data-nome="${esc(nomeMercado?.descricao || '')}" data-id="${item?.id || ''}" style="margin-top:14px;height:52px">Confirmar</button>
     <button class="btn ghost full" data-act="fechar" style="margin-top:8px">Cancelar</button>`);
-  document.getElementById('ctrl')?.addEventListener('change', (e) => { document.getElementById('capBox').style.display = e.target.checked ? 'block' : 'none'; });
+  document.getElementById('ctrl')?.addEventListener('change', (e) => { document.getElementById('capBox').style.display = e.target.checked ? 'block' : 'none'; document.getElementById('ctrlTxt').textContent = e.target.checked ? 'Ligado: vai ter bateria no estoque' : 'Desligado: só registra a baixa'; });
 }
 
 /* ---------- ações ---------- */
@@ -401,6 +402,7 @@ const actions = {
     const r2 = await sb.from('movimentos_estoque').insert({ item_id: s.id, produto: s.nome, qtd: -1, tipo: 'uso' });
     if (r1.error || r2.error) fail(r1.error || r2.error);
   },
+  qtd(el) { const inp = document.getElementById('qtdIn'); const n = Math.max(1, (+inp.value || 1) + +el.dataset.id); inp.value = n; document.getElementById('qtdTxt').textContent = n; },
   scan: (el) => abrirScanner(el.dataset.id ? +el.dataset.id : null),
   'ean-ok': (el) => { const v = val('eanIn'); if (v) { stopCam(); posLeitura(v, el.dataset.id ? +el.dataset.id : null); } },
   async 'confirma-leitura'(el) {
