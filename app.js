@@ -396,12 +396,23 @@ const actions = {
   'bio-unlock': () => bioDesbloquear(),
   fechar: () => fecharSheetUsuario(),
 
-  async usei(el) {
+  usei(el) {
     const s = S.estoque.find((x) => x.id === +el.dataset.id); if (!s || s.qtd <= 0) return toast('Já está zerado');
-    s.qtd = Number(s.qtd) - 1; render();
+    sheet(`<div class="xb" style="font-size:18px">${esc(s.nome)}</div><div class="small mut">Na despensa: ${Number(s.qtd)} ${esc(s.unidade)}</div>
+      <div class="lb" style="text-align:center;margin-top:16px">Quantos está levando para casa?</div>
+      <div class="stepper"><button data-act="qtd" data-id="-1" aria-label="Menos" class="menos">−</button><span id="qtdTxt">1</span><button data-act="qtd" data-id="1" aria-label="Mais" class="mais">+</button></div>
+      <input type="hidden" id="qtdIn" value="1">
+      <button class="btn full" data-act="usei-ok" data-id="${s.id}" style="margin-top:14px;height:52px">Confirmar</button>
+      <button class="btn ghost full" data-act="fechar" style="margin-top:8px">Cancelar</button>`);
+  },
+  async 'usei-ok'(el) {
+    const s = S.estoque.find((x) => x.id === +el.dataset.id); if (!s) return;
+    const q = Math.min(Number(s.qtd), Math.max(1, +val('qtdIn') || 1));
+    s.qtd = Number(s.qtd) - q; fecharSheetUsuario(); render();
     const r1 = await sb.from('itens_estoque').update({ qtd: s.qtd }).eq('id', s.id);
-    const r2 = await sb.from('movimentos_estoque').insert({ item_id: s.id, produto: s.nome, qtd: -1, tipo: 'uso' });
-    if (r1.error || r2.error) fail(r1.error || r2.error);
+    const r2 = await sb.from('movimentos_estoque').insert({ item_id: s.id, produto: s.nome, qtd: -q, tipo: 'uso' });
+    if (r1.error || r2.error) return fail(r1.error || r2.error);
+    toast('Saíram ' + q + ' ' + s.unidade + ' · ficam ' + Number(s.qtd));
   },
   qtd(el) { const inp = document.getElementById('qtdIn'); const n = Math.max(1, (+inp.value || 1) + +el.dataset.id); inp.value = n; document.getElementById('qtdTxt').textContent = n; },
   scan: (el) => abrirScanner(el.dataset.id ? +el.dataset.id : null),
