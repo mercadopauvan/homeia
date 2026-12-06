@@ -112,13 +112,15 @@ async function loadTab() {
 }
 
 /* ---------- cálculo de manutenção ---------- */
+function emVisita(t) { const h = isoDate(today()); return !!t.visita_de && t.visita_de <= h && (!t.visita_ate || t.visita_ate >= h); }
 function tarefaInfo(t) {
   if (!t.ultima_em) return { pct: 0, color: 'var(--batline)', status: 'Sem registro ainda', late: false, soon: false, resta: null };
   const passou = daysBetween(new Date(t.ultima_em + 'T00:00:00'), today());
-  const resta = t.cada_dias - passou;
-  const pct = Math.max(0, Math.min(100, Math.round((resta / t.cada_dias) * 100)));
   const galao = /galão/i.test(t.nome);
-  const late = resta < 0, soon = !late && resta <= (galao ? 1 : Math.max(3, Math.round(t.cada_dias * 0.15)));
+  const cada = galao && emVisita(t) && t.cada_dias_visita ? t.cada_dias_visita : t.cada_dias;
+  const resta = cada - passou;
+  const pct = Math.max(0, Math.min(100, Math.round((resta / cada) * 100)));
+  const late = resta < 0, soon = !late && resta <= (galao ? Math.max(0, Math.ceil(cada * 0.15)) : Math.max(3, Math.round(cada * 0.15)));
   return { pct: late ? 100 : pct, color: late ? 'var(--bad)' : soon ? 'var(--warn)' : 'var(--g)', late, soon, resta,
     status: galao && (late || soon) ? 'Acabando: encha o galão reserva' : late ? 'Atrasada ' + -resta + ' dia(s)' : resta === 0 ? 'Vence hoje' : 'Faltam ' + resta + ' dias' };
 }
@@ -366,7 +368,9 @@ function telaManutDetalhe() {
     <h1 style="margin-top:12px">${esc(a.nome)}</h1><div class="mut small">${esc(a.info || '')}</div>
     ${a.nome === 'Carro' ? blocoCarro(a) : ''}
     <div class="card" style="margin-top:14px"><div class="small b mut">REGRAS DE AVISO</div>
-      ${a.tarefas_manutencao.map((t) => `<div class="between" style="margin-top:8px"><span>${esc(t.nome)}</span><span class="b">a cada ${t.cada_dias} dias</span></div>
+      ${a.tarefas_manutencao.map((t) => `<div class="between" style="margin-top:8px"><span>${esc(t.nome)}</span><span class="b">a cada ${t.cada_dias} dias${/galão/i.test(t.nome) && t.cada_dias_visita ? ' · com visita ' + t.cada_dias_visita : ''}</span></div>
+        ${/galão/i.test(t.nome) ? `<div class="small mut2" style="margin-top:4px">${emVisita(t) ? 'Modo visita ligado' : t.visita_de && t.visita_de > isoDate(today()) ? 'Modo visita a partir de ' + fmtDate(t.visita_de) : 'Rotina normal'}
+          <button class="btn sm ghost" data-act="visita" data-id="${t.id}" data-on="${emVisita(t) ? 0 : 1}" style="height:28px;font-size:11px;margin-left:6px">${emVisita(t) ? 'Encerrar visita' : 'Começar visita hoje'}</button></div>` : ''}
         <div class="small mut2">Última vez: ${t.ultima_em ? fmtDate(t.ultima_em) : 'sem registro'} <button class="btn sm ghost" data-act="data-ultima" data-id="${t.id}" style="height:28px;font-size:11px;margin-left:6px">Informar data</button></div>`).join('')}</div>
     <div class="sec">HISTÓRICO</div>
     ${histCache.map((h) => `<div class="between" style="padding:10px 0;border-bottom:1px solid var(--line)"><div><div class="b">${esc(h.oque)}</div><div class="small mut2">${esc(h.quem)}${h.origem === 'claude' ? ' (Claude)' : ''}</div></div>
@@ -659,13 +663,21 @@ const actions = {
     const r2 = await sb.from('historico_manutencao').insert({ aparelho_id: +el.dataset.ap, tarefa_id: t.id, oque: t.nome, feito_em: hoje });
     if (r1.error || r2.error) return fail(r1.error || r2.error);
     if (/galão/i.test(t.nome)) {
-      const { data: h } = await sb.from('historico_manutencao').select('feito_em').eq('tarefa_id', t.id).order('feito_em', { ascending: false }).limit(6);
-      const ds = (h || []).map((x) => new Date(x.feito_em + 'T00:00:00'));
-      const gaps = ds.slice(1).map((d, i) => daysBetween(d, ds[i])).filter((g) => g > 0);
-      if (gaps.length) { const media = Math.max(1, Math.round(gaps.reduce((a, b) => a + b, 0) / gaps.length)); await sb.from('tarefas_manutencao').update({ cada_dias: media }).eq('id', t.id); toast('Galão trocado · média de ' + media + ' dias por galão'); }
+      const vis = emVisita(t);
+      if (vis) await sb.from('historico_manutencao').update({ oque: 'Trocar galão (visita)' }).eq('tarefa_id', t.id).eq('feito_em', hoje);
+      const { data: h } = await sb.from('historico_manutencao').select('feito_em, oque').eq('tarefa_id', t.id).order('feito_em', { ascending: false }).limit(20);
+      const ds = (h || []).map((x) => ({ d: new Date(x.feito_em + 'T00:00:00'), v: /visita/.test(x.oque) }));
+      const gaps = ds.slice(1).map((x, i) => ({ g: daysBetween(x.d, ds[i].d), v: ds[i].v })).filter((x) => x.g > 0 && x.v === vis).slice(0, 5).map((x) => x.g);
+      if (gaps.length) { const media = Math.max(1, Math.round(gaps.reduce((a, b) => a + b, 0) / gaps.length)); await sb.from('tarefas_manutencao').update(vis ? { cada_dias_visita: media } : { cada_dias: media }).eq('id', t.id); toast('Galão trocado · média de ' + media + ' dias por galão' + (vis ? ' com visita' : '')); }
       else toast('Galão trocado'); await loadManut(); render(); return;
     }
     toast('Registrado: ' + t.nome.toLowerCase()); await loadManut(); render();
+  },
+  async visita(el) {
+    const h = isoDate(today()); const on = el.dataset.on === '1';
+    const ontem = isoDate(new Date(today().getTime() - 86400000));
+    const { error } = await sb.from('tarefas_manutencao').update(on ? { visita_de: h, visita_ate: null } : { visita_ate: ontem }).eq('id', +el.dataset.id);
+    if (error) return fail(error); toast(on ? 'Modo visita ligado' : 'Voltou à rotina normal'); await loadManut(); render();
   },
   tecnica(el) {
     sheet(`<div class="xb" style="font-size:18px">Manutenção técnica feita</div>
