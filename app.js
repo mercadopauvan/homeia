@@ -97,6 +97,10 @@ async function loadManut() {
   const { data, error } = await sb.from('aparelhos').select('*, tarefas_manutencao(*)').eq('ativo', true).order('id');
   if (error) throw error; S.manut = data;
 }
+async function loadAbast() {
+  const [a, k] = await Promise.all([sb.from('abastecimentos').select('*').order('km'), sb.from('cartoes').select('*').order('id')]);
+  if (a.error) throw a.error; abastCache = a.data; cartoesCache = k.data || [];
+}
 async function loadTab() {
   try {
     if (S.tab === 'inicio') await Promise.all([loadEstoque(), loadContas(), loadManut(), loadCiclo().catch(() => {})]);
@@ -308,12 +312,58 @@ function telaManut() {
     </div>`).join('') || '<div class="card mut small">Nada cadastrado aqui ainda.</div>'}
     <button class="btn ghost full" data-act="novo-aparelho">+ Adicionar ${S.manutTab === 'ar' ? 'aparelho' : 'item'}</button>`;
 }
-let histCache = [];
+let histCache = [], abastCache = [], cartoesCache = [];
+const num = (v) => Number(String(v ?? '').trim().replace(/\./g, '').replace(',', '.'));
+const fmtN = (v, d = 1) => Number(v).toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d });
+function calcCarro(lista, tanque) {
+  const ord = [...lista].sort((x, y) => x.km - y.km || new Date(x.data) - new Date(y.data));
+  const seg = []; let ini = null, litros = 0, valor = 0, comb = null;
+  for (const f of ord) {
+    if (ini) { litros += Number(f.litros); valor += Number(f.valor); comb = f.combustivel; }
+    if (f.tanque_cheio) {
+      if (ini && f.km > ini.km && litros > 0) seg.push({ km: f.km - ini.km, litros, valor, comb, fim: f });
+      ini = f; litros = 0; valor = 0;
+    }
+  }
+  const ult = seg[seg.length - 1];
+  const mesmo = ult ? seg.filter((s) => s.comb === ult.comb) : [];
+  const km = mesmo.reduce((t, s) => t + s.km, 0), l = mesmo.reduce((t, s) => t + s.litros, 0), v = mesmo.reduce((t, s) => t + s.valor, 0);
+  const media = l ? km / l : null;
+  return { ord, ult, comb: ult?.comb, media, autonomia: media && tanque ? media * tanque : null, custoKm: km ? v / km : null,
+    kmAtual: ord.length ? Math.max(...ord.map((f) => f.km)) : null };
+}
+function blocoCarro(a) {
+  const tanque = +((a.info || '').match(/Tanque\s*(\d+)/i)?.[1] || 0);
+  const c = calcCarro(abastCache, tanque);
+  const hoje = today(); const gastoMes = abastCache.filter((f) => { const d = new Date(f.data); return d.getMonth() === hoje.getMonth() && d.getFullYear() === hoje.getFullYear(); }).reduce((t, f) => t + Number(f.valor), 0);
+  const ultEt = c.ord.filter((f) => f.ref_gasolina && f.preco_litro).pop();
+  const rel = ultEt ? (ultEt.combustivel === 'Etanol' ? Number(ultEt.preco_litro) / Number(ultEt.ref_gasolina) : null) : null;
+  const met = (l, v, s) => `<div class="card" style="margin:0;padding:12px"><div class="small mut">${l}</div><div class="xb" style="font-size:20px">${v}</div>${s ? `<div class="small mut2">${s}</div>` : ''}</div>`;
+  return `<div class="mut small" style="margin-top:4px">${c.kmAtual != null ? 'Hodômetro: ' + c.kmAtual.toLocaleString('pt-BR') + ' km' : ''}</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px">
+      ${met('Média ' + (c.comb ? c.comb.toLowerCase() : ''), c.media ? fmtN(c.media) + ' km/l' : '-- km/l', c.media ? '' : 'sai no 2º tanque cheio')}
+      ${met('Autonomia cheio', c.autonomia ? Math.round(c.autonomia) + ' km' : '-- km', tanque ? 'tanque de ' + tanque + ' L' : '')}
+      ${met('Custo por km', c.custoKm ? brl(c.custoKm) : 'R$ --')}
+      ${met('Gasto no mês', brl(gastoMes))}
+    </div>
+    ${rel ? `<div class="card" style="margin-top:10px;padding:10px 12px;${rel <= 0.7 ? 'color:var(--g2)' : 'color:var(--warn)'}">Etanol a ${Math.round(rel * 100)}% da gasolina: ${rel <= 0.7 ? 'compensa' : 'gasolina rende mais'}</div>` : ''}
+    <button class="btn full" data-act="abastecer" data-ap="${a.id}" style="margin-top:12px;height:50px">+ Abastecer</button>
+    <div class="sec">ABASTECIMENTOS</div>
+    ${[...c.ord].reverse().map((f) => `<div class="between" style="padding:10px 0;border-bottom:1px solid var(--line)"><div><div class="b">${fmtDate(f.data)} · ${esc(f.combustivel)}${f.tanque_cheio ? ' · cheio' : ''}</div>
+      <div class="small mut2">${fmtN(f.litros, 2)} L · ${f.preco_litro ? brl(f.preco_litro) + '/L · ' : ''}${Number(f.km).toLocaleString('pt-BR')} km${f.posto ? ' · ' + esc(f.posto) : ''}</div></div>
+      <div style="text-align:right"><div class="b small">${brl(f.valor)}</div><button class="btn sm ghost" data-act="abast-del" data-id="${f.id}" style="height:26px;font-size:11px">Excluir</button></div></div>`).join('') || '<div class="mut small">Nenhum abastecimento ainda.</div>'}`;
+}
+function mesFatura(k, d) {
+  let m = d.getMonth() + (d.getDate() >= k.dia_fechamento ? 1 : 0);
+  if (k.dia_vencimento <= k.dia_fechamento) m += 1;
+  return isoDate(new Date(d.getFullYear(), m, 1));
+}
 function telaManutDetalhe() {
   const a = S.manut.find((x) => x.id === S.manutSel);
   if (!a) { S.manutSel = null; return telaManut(); }
   return `<button class="btn sm ghost" data-act="manut-back">‹ Voltar</button>
     <h1 style="margin-top:12px">${esc(a.nome)}</h1><div class="mut small">${esc(a.info || '')}</div>
+    ${a.nome === 'Carro' ? blocoCarro(a) : ''}
     <div class="card" style="margin-top:14px"><div class="small b mut">REGRAS DE AVISO</div>
       ${a.tarefas_manutencao.map((t) => `<div class="between" style="margin-top:8px"><span>${esc(t.nome)}</span><span class="b">a cada ${t.cada_dias} dias</span></div>
         <div class="small mut2">Última vez: ${t.ultima_em ? fmtDate(t.ultima_em) : 'sem registro'} <button class="btn sm ghost" data-act="data-ultima" data-id="${t.id}" style="height:28px;font-size:11px;margin-left:6px">Informar data</button></div>`).join('')}</div>
@@ -559,7 +609,46 @@ const actions = {
   async 'manut-open'(el) {
     S.manutSel = +el.dataset.id;
     const { data, error } = await sb.from('historico_manutencao').select('*').eq('aparelho_id', S.manutSel).order('feito_em', { ascending: false }).limit(50);
-    if (error) return fail(error); histCache = data; render(); window.scrollTo(0, 0);
+    if (error) return fail(error); histCache = data;
+    if (S.manut.find((x) => x.id === S.manutSel)?.nome === 'Carro') await loadAbast();
+    render(); window.scrollTo(0, 0);
+  },
+  abastecer(el) {
+    const ult = abastCache.length ? [...abastCache].sort((x, y) => y.km - x.km)[0] : null;
+    sheet(`<div class="xb" style="font-size:18px">Abastecimento</div>
+      <div class="seg" style="grid-template-columns:1fr 1fr;margin-top:10px"><button data-act="abast-comb" data-id="Etanol" class="${(ult?.combustivel || 'Etanol') === 'Etanol' ? 'on' : ''}">Etanol</button><button data-act="abast-comb" data-id="Gasolina" class="${ult?.combustivel === 'Gasolina' ? 'on' : ''}">Gasolina</button></div>
+      <input type="hidden" id="abComb" value="${esc(ult?.combustivel || 'Etanol')}">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <div><label class="lb" for="abL">Litros</label><input class="in" id="abL" inputmode="decimal" placeholder="45,67"></div>
+        <div><label class="lb" for="abV">Valor R$</label><input class="in" id="abV" inputmode="decimal" placeholder="216,02"></div></div>
+      <label class="lb" for="abK">Km no painel</label><input class="in" id="abK" inputmode="numeric" placeholder="${ult ? ult.km : ''}">
+      <label class="between card" style="margin:10px 0 0;cursor:pointer"><span class="b">Encheu o tanque</span><span class="switch"><input type="checkbox" id="abCheio" checked><span></span></span></label>
+      <label class="lb" for="abG">Gasolina no posto R$/L (opcional)</label><input class="in" id="abG" inputmode="decimal">
+      <label class="lb" for="abP">Posto</label><input class="in" id="abP" value="${esc(ult?.posto || '')}">
+      <label class="lb" for="abPg">Pagamento</label><select class="in" id="abPg"><option value="">Pix / dinheiro</option>${cartoesCache.map((k) => `<option value="${k.id}" ${k.nome === 'Nubank' ? 'selected' : ''}>Cartão ${esc(k.nome)}</option>`).join('')}</select>
+      <button class="btn full" data-act="abastecer-ok" style="margin-top:14px;height:52px">Salvar</button>
+      <button class="btn ghost full" data-act="fechar" style="margin-top:8px">Cancelar</button>`);
+  },
+  'abast-comb'(el) { document.getElementById('abComb').value = el.dataset.id; el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el)); },
+  async 'abastecer-ok'() {
+    const litros = num(val('abL')), valor = num(val('abV')), km = Math.round(num(val('abK'))), g = num(val('abG'));
+    if (!(litros > 0) || !(valor > 0) || !(km > 0)) return toast('Preencha litros, valor e km');
+    const combustivel = val('abComb'), posto = val('abP') || null, cartao = val('abPg');
+    const { error } = await sb.from('abastecimentos').insert({ combustivel, litros, valor, km, preco_litro: Math.round(valor / litros * 1000) / 1000,
+      tanque_cheio: document.getElementById('abCheio').checked, posto, ref_gasolina: g > 0 ? g : null });
+    if (error) return fail(error);
+    if (cartao) {
+      const k = cartoesCache.find((x) => x.id === +cartao); const d = today();
+      const r = await sb.from('compras_cartao').insert({ cartao_id: k.id, descricao: 'Abastecimento ' + combustivel.toLowerCase(), detalhe: (posto ? posto + ' · ' : '') + fmtN(litros, 2) + ' L · compra em ' + d.toLocaleDateString('pt-BR').slice(0, 5),
+        valor_parcela: valor, parcela: 1, total_parcelas: 1, mes_fatura: mesFatura(k, d) });
+      if (r.error) return fail(r.error);
+    }
+    closeSheet(); await loadAbast(); render(); toast('Abastecimento salvo' + (cartao ? ' e lançado no cartão' : ''));
+  },
+  async 'abast-del'(el) {
+    if (el.dataset.ok !== '1') { el.dataset.ok = '1'; el.textContent = 'Toque de novo'; return; }
+    const { error } = await sb.from('abastecimentos').delete().eq('id', +el.dataset.id);
+    if (error) return fail(error); await loadAbast(); render(); toast('Excluído (se foi no cartão, apague lá em Contas)');
   },
   'manut-back': () => { S.manutSel = null; render(); },
   async limpei(el) {
