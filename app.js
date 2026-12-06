@@ -72,6 +72,13 @@ async function bioDesbloquear(auto) {
 async function loadEstoque() {
   const { data, error } = await sb.from('itens_estoque').select('*').eq('ativo', true).order('nome');
   if (error) throw error; S.estoque = data;
+  const { data: ie } = await sb.from('item_eans').select('ean, item_id');
+  S.eans = {}; (ie || []).forEach((r) => { S.eans[r.ean] = r.item_id; });
+}
+const itemPorEan = (ean) => S.estoque.find((s) => s.id === S.eans?.[ean]) || S.estoque.find((s) => s.ean === ean);
+async function vincularEan(ean, item, descricao) {
+  S.eans = S.eans || {}; S.eans[ean] = item.id;
+  await sb.from('item_eans').upsert({ ean, item_id: item.id, descricao: descricao || null });
 }
 async function loadContas() {
   const comp = isoDate(S.comp);
@@ -347,14 +354,15 @@ async function abrirScanner(itemId) {
   } catch { document.getElementById('camMsg').textContent = 'Não consegui abrir a câmera. Digite o código abaixo.'; }
 }
 async function posLeitura(ean, itemId) {
-  let item = S.estoque.find((s) => s.ean === ean);
+  let item = itemPorEan(ean);
+  const { data: pm } = await sb.from('produtos_mercado').select('descricao, sku').eq('ean', ean).maybeSingle();
   if (!item && itemId) {
     item = S.estoque.find((s) => s.id === itemId);
-    if (item && !item.ean) { await sb.from('itens_estoque').update({ ean }).eq('id', item.id); item.ean = ean; }
+    if (item) await vincularEan(ean, item, pm?.descricao);
   }
   const controlado = !!item;
-  let nomeMercado = null;
-  if (!controlado) { const { data: pm } = await sb.from('produtos_mercado').select('descricao, sku').eq('ean', ean).maybeSingle(); nomeMercado = pm; }
+  const nomeMercado = controlado ? null : pm;
+  const opcoes = [...S.estoque].sort((a, b) => a.nome.localeCompare(b.nome)).map((s) => `<option value="${s.id}">${esc(s.nome)}</option>`).join('');
   sheet(`<div class="mut small">Código lido: ${esc(ean)}</div>
     ${nomeMercado ? `<div class="xb" style="font-size:20px;margin:6px 0">${esc(nomeMercado.descricao)}</div><div class="small mut2">SKU ${nomeMercado.sku || ''} no Plenus</div>` : controlado ? '' : '<div class="small" style="color:var(--warn);margin-top:6px">Código não encontrado nos cadastros do mercado. Confira se é o produto certo.</div>'}
     ${controlado ? `<div class="xb" style="font-size:20px;margin:6px 0">${esc(item.nome)}</div><div class="small" style="color:var(--g2)">Controlado no estoque da casa</div>`
@@ -362,14 +370,18 @@ async function posLeitura(ean, itemId) {
          <label class="between card" style="margin:0;cursor:pointer">
            <span><span class="b">Controlar no estoque da casa</span><br><span class="small mut2" id="ctrlTxt">Desligado: só registra a baixa</span></span>
            <span class="switch"><input type="checkbox" id="ctrl" aria-label="Controlar no estoque da casa"><span></span></span></label>
-         <div id="capBox" style="display:none"><label class="lb" for="nomeProd">Nome do produto</label><input class="in" id="nomeProd" placeholder="Ex.: Amaciante" value="${esc(nomeMercado?.descricao || '')}">
-         <label class="lb" for="cap">Quantidade de "100%" (cheio)</label><input class="in" id="cap" inputmode="decimal" value="2"></div>`}
+         <div id="capBox" style="display:none"><label class="lb" for="itemSel">Qual item da casa?</label>
+         <select class="in" id="itemSel"><option value="novo">+ Novo item</option>${opcoes}</select>
+         <div id="novoBox"><label class="lb" for="nomeProd">Nome do item (ex.: Shampoo Celio)</label><input class="in" id="nomeProd" placeholder="Ex.: Amaciante" value="${esc(nomeMercado?.descricao || '')}">
+         <label class="lb" for="cap">Quantidade de "100%" (cheio)</label><input class="in" id="cap" inputmode="decimal" value="2"></div>
+         <div class="small mut2" style="margin-top:6px">Qualquer marca vinculada a um item soma no mesmo saldo.</div></div>`}
     <div class="lb" style="text-align:center;margin-top:16px">Quantidade</div>
     <div class="stepper"><button data-act="qtd" data-id="-1" aria-label="Menos" class="menos">−</button><span id="qtdTxt">1</span><button data-act="qtd" data-id="1" aria-label="Mais" class="mais">+</button></div>
     <input type="hidden" id="qtdIn" value="1">
-    <button class="btn full" data-act="confirma-leitura" data-ean="${esc(ean)}" data-nome="${esc(nomeMercado?.descricao || '')}" data-id="${item?.id || ''}" style="margin-top:14px;height:52px">Confirmar</button>
+    <button class="btn full" data-act="confirma-leitura" data-ean="${esc(ean)}" data-nome="${esc(pm?.descricao || '')}" data-id="${item?.id || ''}" style="margin-top:14px;height:52px">Confirmar</button>
     <button class="btn ghost full" data-act="fechar" style="margin-top:8px">Cancelar</button>`);
   document.getElementById('ctrl')?.addEventListener('change', (e) => { document.getElementById('capBox').style.display = e.target.checked ? 'block' : 'none'; document.getElementById('ctrlTxt').textContent = e.target.checked ? 'Ligado: vai ter bateria no estoque' : 'Desligado: só registra a baixa'; });
+  document.getElementById('itemSel')?.addEventListener('change', (e) => { document.getElementById('novoBox').style.display = e.target.value === 'novo' ? 'block' : 'none'; });
 }
 
 /* ---------- ações ---------- */
@@ -423,10 +435,15 @@ const actions = {
     try {
       if (!item) {
         if (document.getElementById('ctrl')?.checked) {
-          const nome = val('nomeProd'); if (!nome) return toast('Informe o nome do produto');
-          const cap = Number(String(val('cap')).replace(',', '.')) || 1;
-          const { data, error } = await sb.from('itens_estoque').insert({ nome, ean, qtd: 0, capacidade: cap }).select().single();
-          if (error) throw error; item = data;
+          const sel = val('itemSel');
+          if (sel && sel !== 'novo') item = S.estoque.find((s) => s.id === +sel);
+          else {
+            const nome = val('nomeProd'); if (!nome) return toast('Informe o nome do item');
+            const cap = Number(String(val('cap')).replace(',', '.')) || 1;
+            const { data, error } = await sb.from('itens_estoque').insert({ nome, qtd: 0, capacidade: cap }).select().single();
+            if (error) throw error; item = data;
+          }
+          await vincularEan(ean, item, el.dataset.nome);
         } else {
           const nome = el.dataset.nome || 'Código ' + ean;
           const { error } = await sb.from('movimentos_estoque').insert({ produto: nome, ean, qtd: q, tipo: 'entrada', baixa_consumo: true });
@@ -435,7 +452,7 @@ const actions = {
       }
       const nova = Number(item.qtd) + q;
       const r1 = await sb.from('itens_estoque').update({ qtd: nova }).eq('id', item.id);
-      const r2 = await sb.from('movimentos_estoque').insert({ item_id: item.id, produto: item.nome, ean, qtd: q, tipo: 'entrada', baixa_consumo: true });
+      const r2 = await sb.from('movimentos_estoque').insert({ item_id: item.id, produto: el.dataset.nome || item.nome, ean, qtd: q, tipo: 'entrada', baixa_consumo: true });
       if (r1.error || r2.error) throw r1.error || r2.error;
       closeSheet(); toast('+' + q + ' ' + item.nome + ' · baixa registrada'); await loadEstoque(); render();
     } catch (e) { fail(e); }
