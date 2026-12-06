@@ -117,9 +117,10 @@ function tarefaInfo(t) {
   const passou = daysBetween(new Date(t.ultima_em + 'T00:00:00'), today());
   const resta = t.cada_dias - passou;
   const pct = Math.max(0, Math.min(100, Math.round((resta / t.cada_dias) * 100)));
-  const late = resta < 0, soon = !late && resta <= Math.max(3, Math.round(t.cada_dias * 0.15));
+  const galao = /galão/i.test(t.nome);
+  const late = resta < 0, soon = !late && resta <= (galao ? 1 : Math.max(3, Math.round(t.cada_dias * 0.15)));
   return { pct: late ? 100 : pct, color: late ? 'var(--bad)' : soon ? 'var(--warn)' : 'var(--g)', late, soon, resta,
-    status: late ? 'Atrasada ' + -resta + ' dia(s)' : resta === 0 ? 'Vence hoje' : 'Faltam ' + resta + ' dias' };
+    status: galao && (late || soon) ? 'Acabando: encha o galão reserva' : late ? 'Atrasada ' + -resta + ' dia(s)' : resta === 0 ? 'Vence hoje' : 'Faltam ' + resta + ' dias' };
 }
 function lancInfo(l) {
   const dia = l.contas?.dia_vencimento || 1;
@@ -308,7 +309,7 @@ function telaManut() {
       ${a.tarefas_manutencao.sort((x, y) => x.tecnica - y.tecnica).map((t) => { const i = tarefaInfo(t); return `<div style="margin-top:12px">
         <div class="between small"><span class="b">${esc(t.nome)}</span><span class="b" style="color:${t.ultima_em ? i.color : 'var(--mut2)'}">${i.status}</span></div>
         <div class="row" style="margin-top:6px"><div class="bar" style="height:10px"><div style="width:${i.pct}%;background:${i.color}"></div></div>
-        <button class="btn sm ${t.tecnica ? 'blue' : ''}" data-act="${t.tecnica ? 'tecnica' : 'limpei'}" data-id="${t.id}" data-ap="${a.id}">${t.tecnica ? 'Feita' : 'Limpei'}</button></div></div>`; }).join('')}
+        <button class="btn sm ${t.tecnica ? 'blue' : ''}" data-act="${t.tecnica ? 'tecnica' : 'limpei'}" data-id="${t.id}" data-ap="${a.id}">${t.tecnica ? 'Feita' : /galão/i.test(t.nome) ? 'Troquei' : 'Limpei'}</button></div></div>`; }).join('')}
     </div>`).join('') || '<div class="card mut small">Nada cadastrado aqui ainda.</div>'}
     <button class="btn ghost full" data-act="novo-aparelho">+ Adicionar ${S.manutTab === 'ar' ? 'aparelho' : 'item'}</button>`;
 }
@@ -657,6 +658,13 @@ const actions = {
     const r1 = await sb.from('tarefas_manutencao').update({ ultima_em: hoje }).eq('id', t.id);
     const r2 = await sb.from('historico_manutencao').insert({ aparelho_id: +el.dataset.ap, tarefa_id: t.id, oque: t.nome, feito_em: hoje });
     if (r1.error || r2.error) return fail(r1.error || r2.error);
+    if (/galão/i.test(t.nome)) {
+      const { data: h } = await sb.from('historico_manutencao').select('feito_em').eq('tarefa_id', t.id).order('feito_em', { ascending: false }).limit(6);
+      const ds = (h || []).map((x) => new Date(x.feito_em + 'T00:00:00'));
+      const gaps = ds.slice(1).map((d, i) => daysBetween(d, ds[i])).filter((g) => g > 0);
+      if (gaps.length) { const media = Math.max(1, Math.round(gaps.reduce((a, b) => a + b, 0) / gaps.length)); await sb.from('tarefas_manutencao').update({ cada_dias: media }).eq('id', t.id); toast('Galão trocado · média de ' + media + ' dias por galão'); }
+      else toast('Galão trocado'); await loadManut(); render(); return;
+    }
     toast('Registrado: ' + t.nome.toLowerCase()); await loadManut(); render();
   },
   tecnica(el) {
