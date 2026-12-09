@@ -1,4 +1,4 @@
-const CACHE = 'homeia-v17';
+const CACHE = 'homeia-v18';
 const SHELL = ['./', './index.html', './app.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
@@ -16,7 +16,7 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.hostname.endsWith('supabase.co')) return;
   e.respondWith(
-    fetch(e.request)
+    fetch(url.origin === location.origin ? new Request(e.request, { cache: 'no-cache' }) : e.request)
       .then((r) => {
         if (r.ok && (url.origin === location.origin || url.hostname === 'cdn.jsdelivr.net')) {
           const copy = r.clone();

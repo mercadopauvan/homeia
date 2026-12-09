@@ -86,6 +86,6 @@ textarea.in{width:100%;min-height:80px;border-radius:12px;border:1px solid var(-
 <body>
 <div id="app"><main id="view"><div class="center"><span class="mut">Carregando…</span></div></main></div>
 <script type="module" src="app.js"></script>
-<script>if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js')}</script>
+<script>if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js');let r=0;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!r){r=1;location.reload()}})}</script>
 </body>
 </html>
