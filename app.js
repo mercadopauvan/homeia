@@ -466,7 +466,7 @@ const actions = {
   usei(el) {
     const s = S.estoque.find((x) => x.id === +el.dataset.id); if (!s || s.qtd <= 0) return toast('Já está zerado');
     sheet(`<div class="xb" style="font-size:18px">${esc(s.nome)}</div><div class="small mut">Na despensa: ${Number(s.qtd)} ${esc(s.unidade)}</div>
-      <div class="lb" style="text-align:center;margin-top:16px">Quantos está levando para casa?</div>
+      <div class="lb" style="text-align:center;margin-top:16px">Quantos está tirando do estoque?</div>
       <div class="stepper"><button data-act="qtd" data-id="-1" aria-label="Menos" class="menos">−</button><span id="qtdTxt">1</span><button data-act="qtd" data-id="1" aria-label="Mais" class="mais">+</button></div>
       <input type="hidden" id="qtdIn" value="1">
       <button class="btn full" data-act="usei-ok" data-id="${s.id}" style="margin-top:14px;height:52px">Confirmar</button>
