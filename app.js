@@ -311,7 +311,7 @@ function telaManut() {
       ${a.tarefas_manutencao.sort((x, y) => x.tecnica - y.tecnica).map((t) => { const i = tarefaInfo(t); return `<div style="margin-top:12px">
         <div class="between small"><span class="b">${esc(t.nome)}</span><span class="b" style="color:${t.ultima_em ? i.color : 'var(--mut2)'}">${i.status}</span></div>
         <div class="row" style="margin-top:6px"><div class="bar" style="height:10px"><div style="width:${i.pct}%;background:${i.color}"></div></div>
-        <button class="btn sm ${t.tecnica ? 'blue' : ''}" data-act="${t.tecnica ? 'tecnica' : 'limpei'}" data-id="${t.id}" data-ap="${a.id}">${t.tecnica ? 'Feita' : /galão/i.test(t.nome) ? 'Troquei' : 'Limpei'}</button></div></div>`; }).join('')}
+        <button class="btn sm ${t.tecnica ? 'blue' : ''}" data-act="${t.tecnica ? 'tecnica' : 'limpei'}" data-id="${t.id}" data-ap="${a.id}">${t.tecnica ? 'Feita' : /galão/i.test(t.nome) ? 'Troquei' : /grama/i.test(t.nome) ? 'Cortei' : /lavar/i.test(t.nome) ? 'Lavei' : 'Limpei'}</button></div></div>`; }).join('')}
     </div>`).join('') || '<div class="card mut small">Nada cadastrado aqui ainda.</div>'}
     <button class="btn ghost full" data-act="novo-aparelho">+ Adicionar ${S.manutTab === 'ar' ? 'aparelho' : 'item'}</button>`;
 }
