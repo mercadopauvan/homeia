@@ -423,6 +423,24 @@ function parseOfx(txt) {
   return { acctid: tag(txt, 'ACCTID'), banco: tag(txt, 'ORG'), cartao: /<CREDITCARDMSGSRSV1>|<CCSTMTRS>/.test(txt),
     saldo: tag(txt, 'BALAMT') ? Number(tag(txt, 'BALAMT')) : null, saldoEm: dt(tag(txt, 'DTASOF')), trs };
 }
+function parseCsvFatura(txt, nomeArq) {
+  const linhas = txt.replace(/^﻿/, '').split(/\r?\n/).filter((l) => l.trim());
+  const cab = linhas.shift().split(';').map((c) => c.trim().toLowerCase());
+  const ix = (n) => cab.indexOf(n);
+  const fm = String(nomeArq).match(/(\d{4})-(\d{2})-(\d{2})/);
+  const num = (v) => Number(String(v).replace(/[R$\s.]/g, '').replace(',', '.'));
+  let total = 0;
+  const trs = linhas.map((l) => {
+    const c = l.split(';'); const [dd, mm, aa] = c[ix('data')].split('/');
+    const val = num(c[ix('valor')]); const par = (c[ix('parcela')] || '').match(/(\d+)\s*de\s*(\d+)/);
+    const memo = c[ix('estabelecimento')].replace(/\s+/g, ' ').trim() + (par && +par[2] > 1 ? ' - Parcela ' + par[1] + '/' + par[2] : '');
+    if (!/pagamento/i.test(memo)) total += val;
+    const data = aa + '-' + mm + '-' + dd;
+    return { fitid: 'csv:' + data + '|' + memo + '|' + val.toFixed(2), data, valor: -val, memo };
+  });
+  return { acctid: 'csv-fatura:' + cab.join(';'), banco: 'Fatura CSV', cartao: true, saldo: -Math.round(total * 100) / 100,
+    saldoEm: fm ? fm[1] + '-' + fm[2] + '-' + fm[3] : null, mesFatura: fm ? fm[1] + '-' + fm[2] + '-01' : null, trs };
+}
 function perguntarConta(info, nomeArq) {
   return new Promise((res) => {
     const cartoes = S.contasMes?.cartoes || [];
@@ -447,8 +465,9 @@ async function chamarScript(acao, extra) {
 }
 const mesmoValor = (a, b) => Math.abs(Number(a) - Number(b)) < 0.05;
 async function processarArquivo(arq, regras, cartoes) {
-  const info = parseOfx(decodeArq(arq.base64));
-  if (!info.acctid) return { nome: arq.nome, erro: 'arquivo sem conta (não é OFX?)' };
+  const txt = decodeArq(arq.base64);
+  const info = /\.csv$/i.test(arq.nome) || /^\uFEFF?Data;/i.test(txt) ? parseCsvFatura(txt, arq.nome) : parseOfx(txt);
+  if (!info.acctid) return { nome: arq.nome, erro: 'formato não reconhecido (use OFX ou a fatura em CSV)' };
   let { data: conta } = await sb.from('contas_fin').select('*').eq('acctid', info.acctid).maybeSingle();
   if (!conta) conta = await perguntarConta(info, arq.nome);
   if (!conta) return { nome: arq.nome, pulado: true };
@@ -467,9 +486,9 @@ async function processarArquivo(arq, regras, cartoes) {
       if (t.valor > 0 && /pagamento/i.test(t.memo)) categoria = categoria || 'Cartão';
       else {
         const pm = t.memo.match(/^(.*?) - Parcela (\d+)\/(\d+)$/i);
-        const desc = pm ? pm[1] : t.memo, p = pm ? +pm[2] : 1, n = pm ? +pm[3] : 1, mes = mesFatura(cartao, d), v = -t.valor;
+        const desc = pm ? pm[1] : t.memo, p = pm ? +pm[2] : 1, n = pm ? +pm[3] : 1, mes = info.mesFatura || mesFatura(cartao, d), v = -t.valor;
         if (pm) {
-          const { data: ex } = await sb.from('compras_cartao').select('id').eq('cartao_id', cartao.id).eq('descricao', desc).eq('parcela', p).eq('total_parcelas', n).is('fitid', null).limit(1);
+          const { data: ex } = await sb.from('compras_cartao').select('id').eq('cartao_id', cartao.id).ilike('descricao', desc).eq('parcela', p).eq('total_parcelas', n).is('fitid', null).limit(1);
           if (ex?.length) await sb.from('compras_cartao').update({ fitid: t.fitid }).eq('id', ex[0].id);
           else {
             const rows = []; for (let k = p; k <= n; k++) { const md = new Date(mes + 'T12:00:00'); rows.push({ cartao_id: cartao.id, descricao: desc, detalhe: 'compra parcelada', valor_parcela: v, parcela: k, total_parcelas: n, mes_fatura: isoDate(new Date(md.getFullYear(), md.getMonth() + (k - p), 1)), fitid: k === p ? t.fitid : null }); }
@@ -486,10 +505,13 @@ async function processarArquivo(arq, regras, cartoes) {
     } else {
       if (/pagamento de fatura/i.test(t.memo)) {
         categoria = 'Cartão';
-        const k = cartoes.find((c) => (info.banco || '').toUpperCase().includes(c.nome.toUpperCase())) || cartoes[0];
         const comp = isoDate(new Date(d.getFullYear(), d.getMonth(), 1));
-        const { data: lc } = await sb.from('lancamentos_conta').select('id, pago, contas!inner(nome)').eq('competencia', comp).ilike('contas.nome', '%' + (k?.nome || '') + '%');
-        const l = lc?.[0]; if (l && !l.pago) await sb.from('lancamentos_conta').update({ pago: true, pago_em: t.data + 'T12:00:00-04:00', valor: -t.valor, valor_pago: -t.valor }).eq('id', l.id);
+        const { data: lc } = await sb.from('lancamentos_conta').select('id, pago, valor, valor_pago, contas!inner(nome, tipo)').eq('competencia', comp).eq('contas.tipo', 'cartao');
+        const banco = (info.banco || '').toUpperCase() + ' ' + (conta.nome || '').toUpperCase();
+        const l = (lc || []).find((x) => mesmoValor(x.pago ? x.valor_pago : x.valor, -t.valor))
+          || (lc || []).find((x) => !x.pago && cartoes.some((c) => banco.includes(c.nome.toUpperCase()) && x.contas.nome.toUpperCase().includes(c.nome.toUpperCase())));
+        if (l && !l.pago) await sb.from('lancamentos_conta').update({ pago: true, pago_em: t.data + 'T12:00:00-04:00', valor: -t.valor, valor_pago: -t.valor }).eq('id', l.id);
+        if (!l) status = 'esclarecer';
       } else if (!categoria) status = 'esclarecer';
     }
     if (status === 'esclarecer') esclarecer++;
