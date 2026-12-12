@@ -1,4 +1,4 @@
-const CACHE = 'homeia-v22';
+const CACHE = 'homeia-v23';
 const SHELL = ['./', './index.html', './app.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {

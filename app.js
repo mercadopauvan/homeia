@@ -460,6 +460,7 @@ async function processarArquivo(arq, regras, cartoes) {
   let esclarecer = 0; const linhas = []; const pagos = {};
   for (const t of novos) {
     const regra = regraPara(t.memo, regras, t.valor); let categoria = regra?.categoria || null; let status = 'ok';
+    if (regra?.parcelado_id && t.valor < 0) { const { data: pc } = await sb.from('parcelados').select('pagas, total_parcelas').eq('id', regra.parcelado_id).maybeSingle(); if (pc && pc.pagas < pc.total_parcelas) await sb.from('parcelados').update({ pagas: pc.pagas + 1, ativo: pc.pagas + 1 < pc.total_parcelas }).eq('id', regra.parcelado_id); }
     if (regra?.conta_id && t.valor < 0) { const k = regra.conta_id + '|' + t.data.slice(0, 7); pagos[k] = (pagos[k] || 0) - t.valor; }
     const d = new Date(t.data + 'T12:00:00');
     if (conta.tipo === 'cartao' && cartao) {
