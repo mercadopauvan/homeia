@@ -379,7 +379,7 @@ function telaManutDetalhe() {
 }
 
 /* ---------- conciliação (extratos OFX da pasta do Drive) ---------- */
-const CONC_URL = '';
+const CONC_URL = 'https://script.google.com/macros/s/AKfycbzTlLCIHmP8kbRYxl6F6sH9ynm1kvhca08gRBz37dLPJjtN90lmF277cde0c-JQbuXf/exec';
 const CATEGORIAS = ['Família', 'Casa', 'Mercado', 'Alimentação', 'Carro', 'Saúde', 'Igreja', 'Lazer', 'Assinaturas', 'Empréstimo', 'Transferência própria', 'Receita', 'Outro'];
 async function loadConc() {
   const [c, t, r] = await Promise.all([
