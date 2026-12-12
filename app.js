@@ -105,7 +105,7 @@ async function loadTab() {
   try {
     if (S.tab === 'inicio') await Promise.all([loadEstoque(), loadContas(), loadManut(), loadCiclo().catch(() => {})]);
     if (S.tab === 'estoque') await loadEstoque();
-    if (S.tab === 'contas') await loadContas();
+    if (S.tab === 'contas') await Promise.all([loadContas(), loadConc().catch(() => {})]);
     if (S.tab === 'manut') await loadManut();
     if (S.tab === 'pasta') { await loadPasta(); if (S.pastaArea === 'ciclo') await loadCiclo(); }
   } catch (e) { fail(e); }
@@ -253,7 +253,8 @@ function telaContas() {
     <div class="row"><button class="btn sm ghost" data-act="mes" data-id="-1" aria-label="Mês anterior">‹</button>
     <span class="b" style="min-width:64px;text-align:center">${MESES[S.comp.getMonth()]}/${String(S.comp.getFullYear()).slice(2)}</span>
     <button class="btn sm ghost" data-act="mes" data-id="1" aria-label="Próximo mês">›</button></div></div>
-    <div class="seg" style="grid-template-columns:repeat(3,1fr)">${seg('mes', 'Mês')}${seg('cartoes', 'Cartões')}${seg('parc', 'Parcelados')}</div>`;
+    <div class="seg" style="grid-template-columns:repeat(4,1fr)">${seg('mes', 'Mês')}${seg('cartoes', 'Cartões')}${seg('parc', 'Parcelas')}${seg('conc', 'Conciliar' + (S.conc?.pend?.length ? ' (' + S.conc.pend.length + ')' : ''))}</div>`;
+  if (S.contasTab === 'conc') return html + telaConciliacao();
   if (!m) return html + '<div class="mut">Carregando…</div>';
   if (S.contasTab === 'mes') {
     const totE = m.entradas.reduce((s, e) => s + Number(e.valor), 0);
@@ -375,6 +376,125 @@ function telaManutDetalhe() {
     <div class="sec">HISTÓRICO</div>
     ${histCache.map((h) => `<div class="between" style="padding:10px 0;border-bottom:1px solid var(--line)"><div><div class="b">${esc(h.oque)}</div><div class="small mut2">${esc(h.quem)}${h.origem === 'claude' ? ' (Claude)' : ''}</div></div>
       <div style="text-align:right"><div class="b small">${fmtDate(h.feito_em)}</div><div class="small mut">${h.valor != null ? brl(h.valor) : ''}</div></div></div>`).join('') || '<div class="mut small">Sem histórico ainda.</div>'}`;
+}
+
+/* ---------- conciliação (extratos OFX da pasta do Drive) ---------- */
+const CONC_URL = '';
+const CATEGORIAS = ['Família', 'Casa', 'Mercado', 'Alimentação', 'Carro', 'Saúde', 'Igreja', 'Lazer', 'Assinaturas', 'Empréstimo', 'Transferência própria', 'Receita', 'Outro'];
+async function loadConc() {
+  const [c, t, r] = await Promise.all([
+    sb.from('contas_fin').select('*').order('nome'),
+    sb.from('transacoes').select('*, contas_fin(nome)').eq('status', 'esclarecer').order('data', { ascending: false }),
+    sb.from('regras_categoria').select('*')
+  ]);
+  for (const x of [c, t, r]) if (x.error) throw x.error;
+  S.conc = { contas: c.data, pend: t.data, regras: r.data, rodando: S.conc?.rodando || false };
+}
+function telaConciliacao() {
+  const c = S.conc;
+  if (!c) return '<div class="mut">Carregando…</div>';
+  return `<button class="btn full" data-act="conciliar" style="height:52px;margin-top:4px" ${c.rodando ? 'disabled' : ''}>${c.rodando ? 'Conciliando…' : 'Conciliar agora'}</button>
+    <div class="small mut2" style="margin:6px 2px 0">Coloque os extratos (.ofx) na pasta Celio › Conciliação do Drive e toque em Conciliar.</div>
+    <div class="sec">CONTAS</div>
+    ${c.contas.map((k) => `<div class="card between"><div><div class="b">${esc(k.nome)}</div><div class="small mut2">${k.saldo_em ? (k.tipo === 'cartao' ? 'fatura aberta · até ' : 'saldo em ') + fmtDate(k.saldo_em) : 'sem extrato ainda'}${k.ultimo_arquivo ? ' · ' + esc(k.ultimo_arquivo) : ''}</div></div>
+      <div class="b" style="color:${Number(k.saldo) < 0 ? 'var(--bad)' : 'var(--g2)'}">${k.saldo != null ? brl(k.saldo) : ''}</div></div>`).join('') || '<div class="card mut small">Nenhuma conta ainda.</div>'}
+    <div class="sec">PARA ESCLARECER${c.pend.length ? ' (' + c.pend.length + ')' : ''}</div>
+    ${c.pend.map((t) => `<div class="card" id="esc${t.id}">
+      <div class="between"><span class="b" style="flex:1;min-width:0">${esc(nomeMemo(t.memo))}</span><span class="b" style="color:${t.valor < 0 ? 'var(--bad)' : 'var(--g2)'};margin-left:8px">${t.valor < 0 ? '− ' : '+ '}${brl(Math.abs(t.valor))}</span></div>
+      <div class="small mut2">${fmtDate(t.data)} · ${esc(t.contas_fin?.nome || '')}</div>
+      <div class="chips" style="margin-top:8px">${CATEGORIAS.map((k) => `<button class="chip" data-act="esc-cat" data-id="${t.id}" data-cat="${esc(k)}">${esc(k)}</button>`).join('')}</div>
+      <input class="in" id="escObs${t.id}" placeholder="O que foi? (opcional)" style="margin-top:8px">
+      <label class="small mut" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="escLem${t.id}" checked> Lembrar para os próximos de ${esc(chaveMemo(t.memo))}</label>
+      <button class="btn full" data-act="esc-ok" data-id="${t.id}" style="margin-top:10px">Salvar</button></div>`).join('') || '<div class="card mut small">Nada para esclarecer.</div>'}`;
+}
+function chaveMemo(m) { m = String(m || ''); const p = m.match(/Pix - (.+?)(?: - | \(|$)/); return (p ? p[1] : m.replace(/ - Parcela.*$/i, '')).trim(); }
+function nomeMemo(m) { m = String(m || ''); const p = m.match(/Pix - (.+?)(?: - | \(|$)/); return p ? (/recebid/i.test(m) ? 'Pix recebido' : 'Pix enviado') + ' · ' + p[1].trim() : m; }
+function regraPara(memo, regras) { const u = String(memo || '').toUpperCase(); return regras.find((r) => u.includes(r.padrao.toUpperCase())); }
+function decodeArq(b64) {
+  const bin = atob(b64); const bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { return new TextDecoder('windows-1252').decode(bytes); }
+}
+function parseOfx(txt) {
+  const tag = (src, k) => (src.match(new RegExp('<' + k + '>([^<\\r\\n]+)')) || [])[1]?.trim() || '';
+  const dt = (v) => v ? v.slice(0, 4) + '-' + v.slice(4, 6) + '-' + v.slice(6, 8) : null;
+  const trs = [...txt.matchAll(/<STMTTRN>([\s\S]*?)<\/STMTTRN>/g)].map((m) => ({
+    fitid: tag(m[1], 'FITID'), data: dt(tag(m[1], 'DTPOSTED')), valor: Number(tag(m[1], 'TRNAMT').replace(',', '.')), memo: tag(m[1], 'MEMO') || tag(m[1], 'NAME') }));
+  return { acctid: tag(txt, 'ACCTID'), banco: tag(txt, 'ORG'), cartao: /<CREDITCARDMSGSRSV1>|<CCSTMTRS>/.test(txt),
+    saldo: tag(txt, 'BALAMT') ? Number(tag(txt, 'BALAMT')) : null, saldoEm: dt(tag(txt, 'DTASOF')), trs };
+}
+function perguntarConta(info, nomeArq) {
+  return new Promise((res) => {
+    const cartoes = S.contasMes?.cartoes || [];
+    sheet(`<div class="xb" style="font-size:18px">Conta nova no extrato</div>
+      <div class="small mut" style="margin-top:4px">${esc(nomeArq)} · ${esc(info.banco || 'banco')} · ${info.cartao ? 'cartão de crédito' : 'conta'}</div>
+      <label class="lb" for="cfNome">Nome da conta</label><input class="in" id="cfNome" value="${esc((info.cartao ? 'Cartão ' : '') + (info.banco || '').split(' ')[0])}">
+      ${info.cartao ? `<label class="lb" for="cfCart">Qual cartão é?</label><select class="in" id="cfCart">${cartoes.map((k) => `<option value="${k.id}">${esc(k.nome)}</option>`).join('')}</select>` : ''}
+      <button class="btn full" id="cfOk" style="margin-top:14px">Salvar e continuar</button>
+      <button class="btn ghost full" id="cfPula" style="margin-top:8px">Pular este arquivo</button>`);
+    document.getElementById('cfOk').onclick = async () => {
+      const nome = val('cfNome'); if (!nome) return toast('Informe o nome');
+      const { data, error } = await sb.from('contas_fin').insert({ acctid: info.acctid, banco: info.banco || null, nome, tipo: info.cartao ? 'cartao' : 'banco', cartao_id: info.cartao ? +val('cfCart') : null }).select().single();
+      closeSheet(); if (error) { fail(error); res(null); } else res(data);
+    };
+    document.getElementById('cfPula').onclick = () => { closeSheet(); res(null); };
+  });
+}
+async function chamarScript(acao, extra) {
+  const { data } = await sb.auth.getSession();
+  const r = await fetch(CONC_URL, { method: 'POST', body: JSON.stringify({ token: data.session?.access_token, acao, ...extra }) });
+  const j = await r.json(); if (!j.ok) throw new Error(j.erro || 'Falha no Drive'); return j;
+}
+const mesmoValor = (a, b) => Math.abs(Number(a) - Number(b)) < 0.05;
+async function processarArquivo(arq, regras, cartoes) {
+  const info = parseOfx(decodeArq(arq.base64));
+  if (!info.acctid) return { nome: arq.nome, erro: 'arquivo sem conta (não é OFX?)' };
+  let { data: conta } = await sb.from('contas_fin').select('*').eq('acctid', info.acctid).maybeSingle();
+  if (!conta) conta = await perguntarConta(info, arq.nome);
+  if (!conta) return { nome: arq.nome, pulado: true };
+  const { data: ja } = await sb.from('transacoes').select('fitid, valor').eq('conta_fin_id', conta.id);
+  const chave = (f, v) => f + '|' + Number(v).toFixed(2);
+  const vistos = new Set((ja || []).map((t) => chave(t.fitid, t.valor)));
+  const novos = info.trs.filter((t) => t.fitid && !vistos.has(chave(t.fitid, t.valor)));
+  const cartao = conta.cartao_id ? cartoes.find((k) => k.id === conta.cartao_id) : null;
+  let esclarecer = 0; const linhas = [];
+  for (const t of novos) {
+    const regra = regraPara(t.memo, regras); let categoria = regra?.categoria || null; let status = 'ok';
+    const d = new Date(t.data + 'T12:00:00');
+    if (conta.tipo === 'cartao' && cartao) {
+      if (t.valor > 0 && /pagamento/i.test(t.memo)) categoria = categoria || 'Cartão';
+      else {
+        const pm = t.memo.match(/^(.*?) - Parcela (\d+)\/(\d+)$/i);
+        const desc = pm ? pm[1] : t.memo, p = pm ? +pm[2] : 1, n = pm ? +pm[3] : 1, mes = mesFatura(cartao, d), v = -t.valor;
+        if (pm) {
+          const { data: ex } = await sb.from('compras_cartao').select('id').eq('cartao_id', cartao.id).eq('descricao', desc).eq('parcela', p).eq('total_parcelas', n).is('fitid', null).limit(1);
+          if (ex?.length) await sb.from('compras_cartao').update({ fitid: t.fitid }).eq('id', ex[0].id);
+          else {
+            const rows = []; for (let k = p; k <= n; k++) { const md = new Date(mes + 'T12:00:00'); rows.push({ cartao_id: cartao.id, descricao: desc, detalhe: 'compra parcelada', valor_parcela: v, parcela: k, total_parcelas: n, mes_fatura: isoDate(new Date(md.getFullYear(), md.getMonth() + (k - p), 1)), fitid: k === p ? t.fitid : null }); }
+            const r = await sb.from('compras_cartao').insert(rows); if (r.error) throw r.error;
+          }
+        } else {
+          const { data: ex } = await sb.from('compras_cartao').select('id, valor_parcela').eq('cartao_id', cartao.id).eq('mes_fatura', mes).eq('total_parcelas', 1).is('fitid', null);
+          const igual = (ex || []).find((c) => mesmoValor(c.valor_parcela, v));
+          if (igual) await sb.from('compras_cartao').update({ fitid: t.fitid }).eq('id', igual.id);
+          else { const r = await sb.from('compras_cartao').insert({ cartao_id: cartao.id, descricao: desc, detalhe: (t.valor > 0 ? 'estorno em ' : 'compra em ') + d.toLocaleDateString('pt-BR').slice(0, 5), valor_parcela: v, parcela: 1, total_parcelas: 1, mes_fatura: mes, fitid: t.fitid }); if (r.error) throw r.error; }
+        }
+        if (!categoria && Math.abs(t.valor) >= 300) status = 'esclarecer';
+      }
+    } else {
+      if (/pagamento de fatura/i.test(t.memo)) {
+        categoria = 'Cartão';
+        const k = cartoes.find((c) => (info.banco || '').toUpperCase().includes(c.nome.toUpperCase())) || cartoes[0];
+        const comp = isoDate(new Date(d.getFullYear(), d.getMonth(), 1));
+        const { data: lc } = await sb.from('lancamentos_conta').select('id, pago, contas!inner(nome)').eq('competencia', comp).ilike('contas.nome', '%' + (k?.nome || '') + '%');
+        const l = lc?.[0]; if (l && !l.pago) await sb.from('lancamentos_conta').update({ pago: true, pago_em: t.data + 'T12:00:00-04:00', valor: -t.valor, valor_pago: -t.valor }).eq('id', l.id);
+      } else if (!categoria) status = 'esclarecer';
+    }
+    if (status === 'esclarecer') esclarecer++;
+    linhas.push({ conta_fin_id: conta.id, fitid: t.fitid, data: t.data, valor: t.valor, memo: t.memo, categoria, status, arquivo: arq.nome });
+  }
+  if (linhas.length) { const r = await sb.from('transacoes').insert(linhas); if (r.error) throw r.error; }
+  await sb.from('contas_fin').update({ saldo: info.saldo, saldo_em: info.cartao ? info.trs.map((t) => t.data).sort().pop() || info.saldoEm : info.saldoEm, ultimo_arquivo: arq.nome, atualizado_em: new Date().toISOString() }).eq('id', conta.id);
+  return { nome: arq.nome, conta: conta.nome, novos: linhas.length, esclarecer, ok: true };
 }
 
 /* ---------- folhas (formulários) ---------- */
@@ -528,7 +648,40 @@ const actions = {
   },
   'estoque-lista': () => { S.estoqueView = 'lista'; render(); },
 
-  'contas-tab': (el) => { S.contasTab = el.dataset.id; render(); },
+  async conciliar() {
+    if (!CONC_URL) return toast('Conciliação ainda não ligada ao Drive');
+    S.conc.rodando = true; render();
+    try {
+      const { arquivos } = await chamarScript('listar');
+      if (!arquivos.length) { toast('Nenhum arquivo na pasta Conciliação'); return; }
+      const [{ data: regras }, { data: cartoes }] = await Promise.all([sb.from('regras_categoria').select('*'), sb.from('cartoes').select('*')]);
+      const res = [];
+      for (const a of arquivos) { try { res.push(await processarArquivo(a, regras || [], cartoes || [])); } catch (e) { console.error(e); res.push({ nome: a.nome, erro: e.message || String(e) }); } }
+      const okIds = arquivos.filter((a, i) => res[i]?.ok).map((a) => a.id);
+      if (okIds.length) await chamarScript('arquivar', { ids: okIds });
+      await Promise.all([loadConc(), loadContas()]);
+      sheet(`<div class="xb" style="font-size:18px">Conciliação feita</div>
+        ${res.map((r) => `<div class="card" style="margin-top:10px"><div class="b">${esc(r.conta || r.nome)}</div><div class="small ${r.erro ? '' : 'mut'}" style="${r.erro ? 'color:var(--bad)' : ''}">${r.erro ? 'Erro: ' + esc(r.erro) : r.pulado ? 'Pulado' : r.novos + ' lançamento(s) novo(s)' + (r.esclarecer ? ' · ' + r.esclarecer + ' para esclarecer' : '')}</div></div>`).join('')}
+        <div class="small mut2" style="margin-top:8px">${okIds.length} arquivo(s) movido(s) para a pasta Feito.</div>
+        <button class="btn full" data-act="fechar" style="margin-top:14px">OK</button>`);
+    } catch (e) { fail(e); } finally { S.conc.rodando = false; render(); }
+  },
+  'esc-cat'(el) { el.parentElement.querySelectorAll('.chip').forEach((b) => b.classList.toggle('on', b === el)); el.closest('.card').dataset.cat = el.dataset.cat; },
+  async 'esc-ok'(el) {
+    const id = +el.dataset.id, card = document.getElementById('esc' + id), cat = card?.dataset.cat;
+    if (!cat) return toast('Escolha uma categoria');
+    const t = S.conc.pend.find((x) => x.id === id); const obs = val('escObs' + id) || null;
+    const r = await sb.from('transacoes').update({ categoria: cat, obs, status: 'ok' }).eq('id', id); if (r.error) return fail(r.error);
+    if (document.getElementById('escLem' + id)?.checked) {
+      const padrao = chaveMemo(t.memo);
+      await sb.from('regras_categoria').upsert({ padrao, categoria: cat, obs }, { onConflict: 'padrao' });
+      const outros = S.conc.pend.filter((x) => x.id !== id && String(x.memo).toUpperCase().includes(padrao.toUpperCase())).map((x) => x.id);
+      if (outros.length) await sb.from('transacoes').update({ categoria: cat, status: 'ok' }).in('id', outros);
+      toast(outros.length ? 'Salvo · mais ' + outros.length + ' igual(is) resolvido(s)' : 'Salvo');
+    } else toast('Salvo');
+    await loadConc(); render();
+  },
+  'contas-tab': async (el) => { S.contasTab = el.dataset.id; render(); if (el.dataset.id === 'conc') { await loadConc().catch(fail); render(); } },
   async mes(el) { S.comp = new Date(S.comp.getFullYear(), S.comp.getMonth() + +el.dataset.id, 1); S.contasMes = null; render(); await loadContas().catch(fail); render(); },
   paguei(el) {
     const l = S.contasMes.lanc.find((x) => x.id === +el.dataset.id);
