@@ -380,7 +380,7 @@ function telaManutDetalhe() {
 
 /* ---------- conciliação (extratos OFX da pasta do Drive) ---------- */
 const CONC_URL = 'https://script.google.com/macros/s/AKfycbzTlLCIHmP8kbRYxl6F6sH9ynm1kvhca08gRBz37dLPJjtN90lmF277cde0c-JQbuXf/exec';
-const CATEGORIAS = ['Família', 'Casa', 'Mercado', 'Alimentação', 'Carro', 'Saúde', 'Igreja', 'Lazer', 'Assinaturas', 'Empréstimo', 'Transferência própria', 'Receita', 'Outro'];
+const CATEGORIAS = ['Pensão', 'Estudos', 'Família', 'Casa', 'Mercado', 'Alimentação', 'Carro', 'Saúde', 'Igreja', 'Lazer', 'Assinaturas', 'Empréstimo', 'Transferência própria', 'Receita', 'Outro'];
 async function loadConc() {
   const [c, t, r] = await Promise.all([
     sb.from('contas_fin').select('*').order('nome'),
@@ -409,7 +409,8 @@ function telaConciliacao() {
 }
 function chaveMemo(m) { m = String(m || ''); const p = m.match(/Pix - (.+?)(?: - | \(|$)/); return (p ? p[1] : m.replace(/ - Parcela.*$/i, '')).trim(); }
 function nomeMemo(m) { m = String(m || ''); const p = m.match(/Pix - (.+?)(?: - | \(|$)/); return p ? (/recebid/i.test(m) ? 'Pix recebido' : 'Pix enviado') + ' · ' + p[1].trim() : m; }
-function regraPara(memo, regras) { const u = String(memo || '').toUpperCase(); return regras.find((r) => u.includes(r.padrao.toUpperCase())); }
+function regraPara(memo, regras, valor) { const u = String(memo || '').toUpperCase(); const cand = regras.filter((r) => u.includes(r.padrao.toUpperCase()));
+  return cand.find((r) => r.valor != null && mesmoValor(r.valor, Math.abs(valor))) || cand.find((r) => r.valor == null); }
 function decodeArq(b64) {
   const bin = atob(b64); const bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { return new TextDecoder('windows-1252').decode(bytes); }
@@ -456,9 +457,10 @@ async function processarArquivo(arq, regras, cartoes) {
   const vistos = new Set((ja || []).map((t) => chave(t.fitid, t.valor)));
   const novos = info.trs.filter((t) => t.fitid && !vistos.has(chave(t.fitid, t.valor)));
   const cartao = conta.cartao_id ? cartoes.find((k) => k.id === conta.cartao_id) : null;
-  let esclarecer = 0; const linhas = [];
+  let esclarecer = 0; const linhas = []; const pagos = {};
   for (const t of novos) {
-    const regra = regraPara(t.memo, regras); let categoria = regra?.categoria || null; let status = 'ok';
+    const regra = regraPara(t.memo, regras, t.valor); let categoria = regra?.categoria || null; let status = 'ok';
+    if (regra?.conta_id && t.valor < 0) { const k = regra.conta_id + '|' + t.data.slice(0, 7); pagos[k] = (pagos[k] || 0) - t.valor; }
     const d = new Date(t.data + 'T12:00:00');
     if (conta.tipo === 'cartao' && cartao) {
       if (t.valor > 0 && /pagamento/i.test(t.memo)) categoria = categoria || 'Cartão';
@@ -493,6 +495,11 @@ async function processarArquivo(arq, regras, cartoes) {
     linhas.push({ conta_fin_id: conta.id, fitid: t.fitid, data: t.data, valor: t.valor, memo: t.memo, categoria, status, arquivo: arq.nome });
   }
   if (linhas.length) { const r = await sb.from('transacoes').insert(linhas); if (r.error) throw r.error; }
+  for (const [k, v] of Object.entries(pagos)) {
+    const [contaId, ym] = k.split('|');
+    const { data: l } = await sb.from('lancamentos_conta').select('id, valor, valor_pago, pago').eq('conta_id', +contaId).eq('competencia', ym + '-01').maybeSingle();
+    if (l) { const vp = Number(l.pago ? l.valor_pago || 0 : l.valor_pago || 0) + v; await sb.from('lancamentos_conta').update({ valor_pago: vp, pago: vp >= Number(l.valor) - 0.05, pago_em: vp >= Number(l.valor) - 0.05 ? new Date().toISOString() : null }).eq('id', l.id); }
+  }
   await sb.from('contas_fin').update({ saldo: info.saldo, saldo_em: info.cartao ? info.trs.map((t) => t.data).sort().pop() || info.saldoEm : info.saldoEm, ultimo_arquivo: arq.nome, atualizado_em: new Date().toISOString() }).eq('id', conta.id);
   return { nome: arq.nome, conta: conta.nome, novos: linhas.length, esclarecer, ok: true };
 }
@@ -674,7 +681,8 @@ const actions = {
     const r = await sb.from('transacoes').update({ categoria: cat, obs, status: 'ok' }).eq('id', id); if (r.error) return fail(r.error);
     if (document.getElementById('escLem' + id)?.checked) {
       const padrao = chaveMemo(t.memo);
-      await sb.from('regras_categoria').upsert({ padrao, categoria: cat, obs }, { onConflict: 'padrao' });
+      const { data: ex } = await sb.from('regras_categoria').select('id').eq('padrao', padrao).is('valor', null).maybeSingle();
+      if (ex) await sb.from('regras_categoria').update({ categoria: cat, obs }).eq('id', ex.id); else await sb.from('regras_categoria').insert({ padrao, categoria: cat, obs });
       const outros = S.conc.pend.filter((x) => x.id !== id && String(x.memo).toUpperCase().includes(padrao.toUpperCase())).map((x) => x.id);
       if (outros.length) await sb.from('transacoes').update({ categoria: cat, status: 'ok' }).in('id', outros);
       toast(outros.length ? 'Salvo · mais ' + outros.length + ' igual(is) resolvido(s)' : 'Salvo');
