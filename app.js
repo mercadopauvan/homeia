@@ -231,10 +231,10 @@ function telaEstoque() {
       const pct = Math.max(0, Math.round((s.qtd / s.capacidade) * 100));
       const c = pctColor(pct);
       return `<div class="card">
-        <div class="between"><span class="b" style="font-size:16px">${esc(s.nome)}</span><span class="mut small">${Number(s.qtd)} de ${Number(s.capacidade)} ${esc(s.unidade)}</span></div>
+        <div class="between"><span class="b" style="font-size:16px">${esc(s.nome)}</span><span class="mut small">${Number(s.qtd)} de ${Number(s.capacidade)} ${esc(s.unidade)}${s.qtd > s.capacidade ? ` <span style="color:var(--g2)">(+${Number(s.qtd) - Number(s.capacidade)} extra)</span>` : ''}</span></div>
         <div class="row" style="margin-top:10px">
           <div class="bat"><div class="shell"><div style="width:${Math.min(pct, 100)}%;background:${c}"></div></div><div class="tip"></div></div>
-          <span class="xb" style="width:44px;text-align:right;color:${c}">${pct}%</span>
+          <span class="xb" style="width:44px;text-align:right;color:${c}">${Math.min(pct, 100)}%</span>
           ${pct <= 50 ? `<button class="btn sm" data-act="scan" data-id="${s.id}" aria-label="Bipar ${esc(s.nome)}" style="width:44px;padding:0;display:flex;align-items:center;justify-content:center">${ICON.scan}</button>` : ''}
           <button class="btn sm ghost" data-act="usei" data-id="${s.id}">Usei</button>
         </div></div>`;
