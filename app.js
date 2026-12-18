@@ -72,13 +72,19 @@ async function bioDesbloquear(auto) {
 async function loadEstoque() {
   const { data, error } = await sb.from('itens_estoque').select('*').eq('ativo', true).order('nome');
   if (error) throw error; S.estoque = data;
-  const { data: ie } = await sb.from('item_eans').select('ean, item_id');
-  S.eans = {}; (ie || []).forEach((r) => { S.eans[r.ean] = r.item_id; });
+  const { data: ie } = await sb.from('item_eans').select('ean, item_id, unid_emb');
+  S.eans = {}; S.embs = {}; (ie || []).forEach((r) => { S.eans[r.ean] = r.item_id; if (r.unid_emb) S.embs[r.ean] = Number(r.unid_emb); });
+}
+// unidades dentro da embalagem, lidas da descrição do cadastro (ex.: "C/16UN", "12 ROLOS")
+function unidDaDescricao(d) {
+  if (!d) return null;
+  const m = d.match(/C\/\s*(\d+)\s*(UN|UNID|UNIDADES|ROLOS?|RL|PCS?)?\b/i) || d.match(/\b(\d+)\s*(UN|UNID|UNIDADES|ROLOS?|RL)\b/i) || d.match(/\bL(\d+)P\d+\b/i);
+  const n = m ? +m[1] : null; return n && n > 1 && n <= 500 ? n : null;
 }
 const itemPorEan = (ean) => S.estoque.find((s) => s.id === S.eans?.[ean]) || S.estoque.find((s) => s.ean === ean);
-async function vincularEan(ean, item, descricao) {
-  S.eans = S.eans || {}; S.eans[ean] = item.id;
-  await sb.from('item_eans').upsert({ ean, item_id: item.id, descricao: descricao || null });
+async function vincularEan(ean, item, descricao, emb) {
+  S.eans = S.eans || {}; S.eans[ean] = item.id; S.embs = S.embs || {}; if (emb) S.embs[ean] = emb;
+  await sb.from('item_eans').upsert({ ean, item_id: item.id, descricao: descricao || null, unid_emb: emb || null });
 }
 async function loadContas() {
   const comp = isoDate(S.comp);
@@ -566,6 +572,7 @@ async function posLeitura(ean, itemId) {
     if (item) await vincularEan(ean, item, pm?.descricao);
   }
   const controlado = !!item;
+  const emb = S.embs?.[ean] || unidDaDescricao(pm?.descricao) || 1;
   const nomeMercado = controlado ? null : pm;
   const opcoes = [...S.estoque].sort((a, b) => a.nome.localeCompare(b.nome)).map((s) => `<option value="${s.id}">${esc(s.nome)}</option>`).join('');
   sheet(`<div class="mut small">Código lido: ${esc(ean)}</div>
@@ -580,12 +587,21 @@ async function posLeitura(ean, itemId) {
          <div id="novoBox"><label class="lb" for="nomeProd">Nome do item (ex.: Shampoo Celio)</label><input class="in" id="nomeProd" placeholder="Ex.: Amaciante" value="${esc(nomeMercado?.descricao || '')}">
          <label class="lb" for="cap">Quantidade de "100%" (cheio)</label><input class="in" id="cap" inputmode="decimal" value="2"></div>
          <div class="small mut2" style="margin-top:6px">Qualquer marca vinculada a um item soma no mesmo saldo.</div></div>`}
-    <div class="lb" style="text-align:center;margin-top:16px">Quantidade</div>
+    <div class="lb" style="text-align:center;margin-top:16px">Quantos pacotes/embalagens?</div>
     <div class="stepper"><button data-act="qtd" data-id="-1" aria-label="Menos" class="menos">−</button><span id="qtdTxt">1</span><button data-act="qtd" data-id="1" aria-label="Mais" class="mais">+</button></div>
     <input type="hidden" id="qtdIn" value="1">
+    <div id="embBox" class="card" style="margin:12px 0 0;${controlado ? '' : 'display:none'}">
+      <div class="between"><label class="b" for="embIn">Unidades dentro de cada pacote</label>
+      <input class="in" id="embIn" inputmode="numeric" value="${emb}" style="width:76px;text-align:center;margin:0"></div>
+      <div class="small" style="color:var(--g2);margin-top:6px" id="embTot"></div></div>
     <button class="btn full" data-act="confirma-leitura" data-ean="${esc(ean)}" data-nome="${esc(pm?.descricao || '')}" data-id="${item?.id || ''}" style="margin-top:14px;height:52px">Confirmar</button>
     <button class="btn ghost full" data-act="fechar" style="margin-top:8px">Cancelar</button>`);
-  document.getElementById('ctrl')?.addEventListener('change', (e) => { document.getElementById('capBox').style.display = e.target.checked ? 'block' : 'none'; document.getElementById('ctrlTxt').textContent = e.target.checked ? 'Ligado: vai ter bateria no estoque' : 'Desligado: só registra a baixa'; });
+  const unidNome = () => { const sel = document.getElementById('itemSel'); const it = item || (sel && sel.value !== 'novo' ? S.estoque.find((s) => s.id === +sel.value) : null); return it?.unidade || 'unid.'; };
+  const embTot = () => { const p = +document.getElementById('qtdIn').value || 1, u = +document.getElementById('embIn').value || 1; document.getElementById('embTot').textContent = `Entram no estoque da casa: ${p} × ${u} = ${p * u} ${unidNome()}`; };
+  S.embTot = embTot; embTot();
+  document.getElementById('embIn').addEventListener('input', embTot);
+  document.getElementById('itemSel')?.addEventListener('change', embTot);
+  document.getElementById('ctrl')?.addEventListener('change', (e) => { document.getElementById('embBox').style.display = e.target.checked ? 'block' : 'none'; document.getElementById('capBox').style.display = e.target.checked ? 'block' : 'none'; document.getElementById('ctrlTxt').textContent = e.target.checked ? 'Ligado: vai ter bateria no estoque' : 'Desligado: só registra a baixa'; });
   document.getElementById('itemSel')?.addEventListener('change', (e) => { document.getElementById('novoBox').style.display = e.target.value === 'novo' ? 'block' : 'none'; });
 }
 
@@ -631,12 +647,13 @@ const actions = {
     if (r1.error || r2.error) return fail(r1.error || r2.error);
     toast('Saíram ' + q + ' ' + s.unidade + ' · ficam ' + Number(s.qtd));
   },
-  qtd(el) { const inp = document.getElementById('qtdIn'); const n = Math.max(1, (+inp.value || 1) + +el.dataset.id); inp.value = n; document.getElementById('qtdTxt').textContent = n; },
+  qtd(el) { const inp = document.getElementById('qtdIn'); const n = Math.max(1, (+inp.value || 1) + +el.dataset.id); inp.value = n; document.getElementById('qtdTxt').textContent = n; if (document.getElementById('embIn')) S.embTot?.(); },
   scan: (el) => abrirScanner(el.dataset.id ? +el.dataset.id : null),
   'ean-ok': (el) => { const v = val('eanIn'); if (v) { stopCam(); posLeitura(v, el.dataset.id ? +el.dataset.id : null); } },
   async 'confirma-leitura'(el) {
     const q = Number(String(val('qtdIn')).replace(',', '.')); if (!(q > 0)) return toast('Quantidade inválida');
     const ean = el.dataset.ean; let item = el.dataset.id ? S.estoque.find((s) => s.id === +el.dataset.id) : null;
+    const emb = Math.max(1, Math.round(+String(val('embIn')).replace(',', '.') || 1));
     try {
       if (!item) {
         if (document.getElementById('ctrl')?.checked) {
@@ -648,18 +665,19 @@ const actions = {
             const { data, error } = await sb.from('itens_estoque').insert({ nome, qtd: 0, capacidade: cap }).select().single();
             if (error) throw error; item = data;
           }
-          await vincularEan(ean, item, el.dataset.nome);
+          await vincularEan(ean, item, el.dataset.nome, emb);
         } else {
           const nome = el.dataset.nome || 'Código ' + ean;
           const { error } = await sb.from('movimentos_estoque').insert({ produto: nome, ean, qtd: q, tipo: 'entrada', baixa_consumo: true });
           if (error) throw error; fecharSheetUsuario(); return toast(q + ' un. registrada nas baixas');
         }
       }
-      const nova = Number(item.qtd) + q;
+      if ((S.embs?.[ean] || 1) !== emb) await vincularEan(ean, item, el.dataset.nome, emb);
+      const unid = q * emb, nova = Number(item.qtd) + unid;
       const r1 = await sb.from('itens_estoque').update({ qtd: nova }).eq('id', item.id);
-      const r2 = await sb.from('movimentos_estoque').insert({ item_id: item.id, produto: el.dataset.nome || item.nome, ean, qtd: q, tipo: 'entrada', baixa_consumo: true });
+      const r2 = await sb.from('movimentos_estoque').insert({ item_id: item.id, produto: el.dataset.nome || item.nome, ean, qtd: q, qtd_unid: unid, tipo: 'entrada', baixa_consumo: true });
       if (r1.error || r2.error) throw r1.error || r2.error;
-      closeSheet(); toast('+' + q + ' ' + item.nome + ' · baixa registrada'); await loadEstoque(); render();
+      closeSheet(); toast('+' + unid + ' ' + item.unidade + ' em ' + item.nome + ' · baixa de ' + q + ' pct'); await loadEstoque(); render();
     } catch (e) { fail(e); }
   },
   async baixas() {
